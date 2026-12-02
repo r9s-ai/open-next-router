@@ -162,6 +162,151 @@ func TestExtractUsage_UsageRootSourceRequestIgnoresResponse(t *testing.T) {
 	}
 }
 
+// key= stores the sub-object under its own name rather than flattening its fields.
+func TestExtractUsageRoot_KeyedMerge(t *testing.T) {
+	roots := []usageRootConfig{
+		{Path: "$.usage"},
+		{Path: "$.tool_usage", Key: "tool_usage"},
+	}
+	respRoot := map[string]any{
+		"usage": map[string]any{
+			"input_tokens":  float64(100),
+			"output_tokens": float64(50),
+		},
+		"tool_usage": map[string]any{
+			"web_search": map[string]any{"num_requests": float64(3)},
+		},
+	}
+	got := extractUsageRootWithEvent("", nil, respRoot, roots)
+	if got == nil {
+		t.Fatal("expected non-nil merged root")
+	}
+	// $.usage fields are flattened at the root level.
+	if v, _ := got["input_tokens"].(float64); v != 100 {
+		t.Errorf("input_tokens = %v, want 100", got["input_tokens"])
+	}
+	// $.tool_usage is preserved under its own key, not flattened.
+	toolUsage, ok := got["tool_usage"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool_usage = %T (%v), want map", got["tool_usage"], got["tool_usage"])
+	}
+	webSearch, ok := toolUsage["web_search"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool_usage.web_search = %T, want map", toolUsage["web_search"])
+	}
+	if v, _ := webSearch["num_requests"].(float64); v != 3 {
+		t.Errorf("tool_usage.web_search.num_requests = %v, want 3", webSearch["num_requests"])
+	}
+	// web_search must NOT have been flattened into the root.
+	if _, present := got["web_search"]; present {
+		t.Error("web_search must not appear at root level when key= is set")
+	}
+}
+
+// key= with repeated extraction merges into the existing map rather than overwriting.
+func TestExtractUsageRoot_KeyedMerge_ExistingEntryMerged(t *testing.T) {
+	roots := []usageRootConfig{
+		{Path: "$.first", Key: "tool_usage"},
+		{Path: "$.second", Key: "tool_usage"},
+	}
+	respRoot := map[string]any{
+		"first":  map[string]any{"a": float64(1)},
+		"second": map[string]any{"b": float64(2)},
+	}
+	got := extractUsageRootWithEvent("", nil, respRoot, roots)
+	if got == nil {
+		t.Fatal("expected non-nil merged root")
+	}
+	tu, ok := got["tool_usage"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool_usage = %T, want map", got["tool_usage"])
+	}
+	if v, _ := tu["a"].(float64); v != 1 {
+		t.Errorf("tool_usage.a = %v, want 1", tu["a"])
+	}
+	if v, _ := tu["b"].(float64); v != 2 {
+		t.Errorf("tool_usage.b = %v, want 2", tu["b"])
+	}
+}
+
+// DSL round-trip: ParseUsageMode correctly parses usage_root key=.
+func TestParseUsageMode_UsageRootKey(t *testing.T) {
+	cfg, err := ParseUsageMode("usage_modes.conf", `
+usage_mode "qwen_resp" {
+  usage_root path="$.usage";
+  usage_root path="$.tool_usage" key="tool_usage";
+  usage_root path="$.prompt_cache_options" key="prompt_cache_options";
+}
+`, "qwen_resp")
+	if err != nil {
+		t.Fatalf("ParseUsageMode: %v", err)
+	}
+	plan := cfg.CompiledPlan(nil)
+	if len(plan.UsageRoots) != 3 {
+		t.Fatalf("UsageRoots count = %d, want 3", len(plan.UsageRoots))
+	}
+	byPath := make(map[string]UsageRoot, len(plan.UsageRoots))
+	for _, r := range plan.UsageRoots {
+		byPath[r.Path] = r
+	}
+	if byPath["$.usage"].Key != "" {
+		t.Errorf("$.usage key = %q, want empty", byPath["$.usage"].Key)
+	}
+	if byPath["$.tool_usage"].Key != "tool_usage" {
+		t.Errorf("$.tool_usage key = %q, want \"tool_usage\"", byPath["$.tool_usage"].Key)
+	}
+	if byPath["$.prompt_cache_options"].Key != "prompt_cache_options" {
+		t.Errorf("$.prompt_cache_options key = %q, want \"prompt_cache_options\"", byPath["$.prompt_cache_options"].Key)
+	}
+}
+
+// Integration: keyed sub-objects appear in UsageRoot and usage_fact can read
+// nested paths within them (e.g. $.tool_usage.web_search.num_requests).
+func TestExtractUsage_UsageRootKeyedMerge(t *testing.T) {
+	cfg, err := ParseUsageMode("usage_modes.conf", `
+usage_mode "qwen_resp" {
+  usage_root path="$.usage";
+  usage_root path="$.tool_usage" key="tool_usage";
+  usage_fact input token path="$.input_tokens";
+  usage_fact output token path="$.output_tokens";
+  usage_fact server_tool.web_search call path="$.tool_usage.web_search.num_requests";
+}
+`, "qwen_resp")
+	if err != nil {
+		t.Fatalf("ParseUsageMode: %v", err)
+	}
+	body := []byte(`{
+	  "usage": {"input_tokens": 200, "output_tokens": 80},
+	  "tool_usage": {"web_search": {"num_requests": 5}}
+	}`)
+	usage, _, err := ExtractUsage(&dslmeta.Meta{}, &cfg, body)
+	if err != nil {
+		t.Fatalf("ExtractUsage: %v", err)
+	}
+	if usage == nil {
+		t.Fatal("expected usage")
+	}
+	if usage.InputTokens != 200 {
+		t.Errorf("InputTokens = %d, want 200", usage.InputTokens)
+	}
+	// tool_usage preserved as keyed sub-object in UsageRoot.
+	tu, ok := usage.UsageRoot["tool_usage"].(map[string]any)
+	if !ok {
+		t.Fatalf("UsageRoot[\"tool_usage\"] = %T, want map", usage.UsageRoot["tool_usage"])
+	}
+	ws, ok := tu["web_search"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool_usage[\"web_search\"] = %T, want map", tu["web_search"])
+	}
+	if v, _ := ws["num_requests"].(float64); v != 5 {
+		t.Errorf("tool_usage.web_search.num_requests = %v, want 5", ws["num_requests"])
+	}
+	// num_requests must not be flattened into root.
+	if _, present := usage.UsageRoot["num_requests"]; present {
+		t.Error("num_requests must not appear at UsageRoot top level when key= is set")
+	}
+}
+
 // DSL round-trip: ParseUsageMode correctly parses usage_root with source=request.
 func TestParseUsageMode_UsageRootSourceRequest(t *testing.T) {
 	cfg, err := ParseUsageMode("usage_modes.conf", `

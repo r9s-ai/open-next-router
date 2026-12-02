@@ -23,6 +23,17 @@ type ResponseTokenDetails struct {
 
 // UsageFact is the canonical usage item produced after extraction.
 // It can also carry rule metadata for debug output.
+// UsageFact is the introspection / debug representation of one matched usage_fact
+// rule after extraction. It mirrors usageFactConfig and is emitted in DebugFacts
+// for every rule that fired during a billing extraction.
+//
+// CopyToRoot controls an optional observability shortcut: when true on any rule
+// for a given dimension, the merged aggregate value for that dimension is also
+// written into UpstreamUsageRoot (access_log) under the dimension name. This is
+// useful for computed boolean flags (e.g. cache_explicit) that are derived from
+// request-body scanning and would otherwise only appear in DebugFacts. The flag
+// is OR-ed across all rules of the same dimension during merging, so it only
+// needs to be set on one rule per dimension.
 type UsageFact struct {
 	Dimension  string            `json:"dimension,omitempty"`
 	Unit       string            `json:"unit,omitempty"`
@@ -43,11 +54,13 @@ type UsageFact struct {
 	WhenPath      string  `json:"when_path,omitempty"`
 	WhenEq        string  `json:"when_eq,omitempty"`
 	Scale         float64 `json:"scale,omitempty"`
+	CopyToRoot    bool    `json:"copy_to_root,omitempty"`
 }
 
 // UsageRoot describes one usage_root extraction rule in DSL/runtime.
 type UsageRoot struct {
 	Path          string   `json:"path,omitempty"`
+	Key           string   `json:"key,omitempty"`
 	Event         string   `json:"event,omitempty"`
 	EventOptional bool     `json:"event_optional,omitempty"`
 	ExcludeFields []string `json:"exclude_fields,omitempty"`

@@ -653,6 +653,12 @@ func parseUsageRootStmt(s *scanner, cfg *UsageExtractConfig) error {
 					return err
 				}
 				root.Path = val
+			case "key":
+				val, err := parseUsageFactStringValue(s, valTok, "key")
+				if err != nil {
+					return err
+				}
+				root.Key = val
 			case "event":
 				val, err := parseUsageFactStringValue(s, valTok, "event")
 				if err != nil {
@@ -775,6 +781,13 @@ func parseUsageFactMetaOption(s *scanner, keyTok token, key string, valTok token
 			return err
 		}
 		fact.Fallback = val
+		return nil
+	case key == "copy_to_root":
+		val, err := parseUsageFactBoolValue(s, valTok)
+		if err != nil {
+			return err
+		}
+		fact.CopyToRoot = val
 		return nil
 	case key == "scale":
 		val, err := parseNumberValueTokens(s, valTok)

@@ -2725,3 +2725,143 @@ func mustParseUsageExpr(t *testing.T, s string) *UsageExpr {
 	}
 	return expr
 }
+
+// copy_to_root=true on a matched bool fact writes true into UsageRoot.
+func TestUsageFact_CopyToRoot_BoolMatchedCopied(t *testing.T) {
+	cfg, err := ParseUsageMode("test.conf", `
+usage_mode "m" {
+  usage_root path="$.usage";
+  usage_fact input token path="$.input_tokens";
+  usage_fact cache_explicit bool expr="1" source=request when_path="$.messages[*].content[*].cache_control.type" when_eq="ephemeral" copy_to_root=true;
+}
+`, "m")
+	if err != nil {
+		t.Fatalf("ParseUsageMode: %v", err)
+	}
+	meta := &dslmeta.Meta{
+		RequestBody:        []byte(`{"messages":[{"content":[{"cache_control":{"type":"ephemeral"}}]}]}`),
+		RequestContentType: "application/json",
+	}
+	usage, _, err := ExtractUsage(meta, &cfg, []byte(`{"usage":{"input_tokens":10}}`))
+	if err != nil {
+		t.Fatalf("ExtractUsage: %v", err)
+	}
+	v, ok := usage.UsageRoot["cache_explicit"].(bool)
+	if !ok || !v {
+		t.Errorf("UsageRoot[\"cache_explicit\"] = %v (%T), want true", usage.UsageRoot["cache_explicit"], usage.UsageRoot["cache_explicit"])
+	}
+}
+
+// copy_to_root=true on an unmatched fact does not write into UsageRoot.
+func TestUsageFact_CopyToRoot_NotMatchedNotCopied(t *testing.T) {
+	cfg, err := ParseUsageMode("test.conf", `
+usage_mode "m" {
+  usage_root path="$.usage";
+  usage_fact input token path="$.input_tokens";
+  usage_fact cache_explicit bool expr="1" source=request when_path="$.messages[*].content[*].cache_control.type" when_eq="ephemeral" copy_to_root=true;
+}
+`, "m")
+	if err != nil {
+		t.Fatalf("ParseUsageMode: %v", err)
+	}
+	// Request has no cache_control — fact should not fire.
+	meta := &dslmeta.Meta{
+		RequestBody:        []byte(`{"messages":[{"content":[{"type":"text"}]}]}`),
+		RequestContentType: "application/json",
+	}
+	usage, _, err := ExtractUsage(meta, &cfg, []byte(`{"usage":{"input_tokens":5}}`))
+	if err != nil {
+		t.Fatalf("ExtractUsage: %v", err)
+	}
+	if _, present := usage.UsageRoot["cache_explicit"]; present {
+		t.Errorf("UsageRoot[\"cache_explicit\"] = %v, want absent when fact did not fire", usage.UsageRoot["cache_explicit"])
+	}
+}
+
+// copy_to_root=true on ONE rule of a multi-rule dimension copies the aggregate
+// even when a DIFFERENT rule (without the flag) is the one that actually fires.
+// This is the key semantic: the flag marks the dimension, not the rule.
+func TestUsageFact_CopyToRoot_AnyConfiguredRuleWithFlagSuffices(t *testing.T) {
+	cfg, err := ParseUsageMode("test.conf", `
+usage_mode "m" {
+  usage_root path="$.usage";
+  usage_fact input token path="$.input_tokens";
+  # Rule A: covers root-level cache_control — has copy_to_root=true.
+  usage_fact cache_explicit bool expr="1" source=request when_path="$.cache_control.type" when_eq="ephemeral" copy_to_root=true;
+  # Rule B: covers message content — no copy_to_root flag.
+  usage_fact cache_explicit bool expr="1" source=request when_path="$.messages[*].content[*].cache_control.type" when_eq="ephemeral";
+}
+`, "m")
+	if err != nil {
+		t.Fatalf("ParseUsageMode: %v", err)
+	}
+	// Only rule B matches (messages path), rule A does not (no root cache_control).
+	// Because rule A has copy_to_root=true for the same dimension, the value must
+	// still be copied.
+	meta := &dslmeta.Meta{
+		RequestBody:        []byte(`{"messages":[{"content":[{"cache_control":{"type":"ephemeral"}}]}]}`),
+		RequestContentType: "application/json",
+	}
+	usage, _, err := ExtractUsage(meta, &cfg, []byte(`{"usage":{"input_tokens":10}}`))
+	if err != nil {
+		t.Fatalf("ExtractUsage: %v", err)
+	}
+	v, ok := usage.UsageRoot["cache_explicit"].(bool)
+	if !ok || !v {
+		t.Errorf("UsageRoot[\"cache_explicit\"] = %v (%T), want true", usage.UsageRoot["cache_explicit"], usage.UsageRoot["cache_explicit"])
+	}
+}
+
+// copy_to_root=true on a numeric (token) fact writes the quantity into UsageRoot.
+func TestUsageFact_CopyToRoot_NumericFact(t *testing.T) {
+	cfg, err := ParseUsageMode("test.conf", `
+usage_mode "m" {
+  usage_root path="$.usage";
+  usage_fact input token path="$.input_tokens" copy_to_root=true;
+  usage_fact output token path="$.output_tokens";
+}
+`, "m")
+	if err != nil {
+		t.Fatalf("ParseUsageMode: %v", err)
+	}
+	usage, _, err := ExtractUsage(&dslmeta.Meta{}, &cfg, []byte(`{"usage":{"input_tokens":42,"output_tokens":7}}`))
+	if err != nil {
+		t.Fatalf("ExtractUsage: %v", err)
+	}
+	v, ok := usage.UsageRoot["input"].(float64)
+	if !ok || v != 42 {
+		t.Errorf("UsageRoot[\"input\"] = %v (%T), want 42", usage.UsageRoot["input"], usage.UsageRoot["input"])
+	}
+	// output has no copy_to_root — must not appear at root via this mechanism.
+	// (it may already be present from usage_root flattening, but that is a separate path)
+	if _, present := usage.UsageRoot["output"]; present {
+		// Only fail if this key was not already contributed by usage_root flattening.
+		// Since usage_root path="$.usage" contains output_tokens (not "output"),
+		// a key named "output" can only come from copy_to_root.
+		t.Errorf("UsageRoot[\"output\"] = %v, want absent (no copy_to_root on output fact)", usage.UsageRoot["output"])
+	}
+}
+
+// DSL round-trip: ParseUsageMode correctly parses copy_to_root=true and reflects
+// it in the CompiledPlan's UsageFacts.
+func TestParseUsageMode_CopyToRoot_RoundTrip(t *testing.T) {
+	cfg, err := ParseUsageMode("test.conf", `
+usage_mode "m" {
+  usage_fact cache_explicit bool expr="1" source=request when_path="$.cache_control.type" when_eq="ephemeral" copy_to_root=true;
+  usage_fact cache_explicit bool expr="1" source=request when_path="$.tools[*].cache_control.type" when_eq="ephemeral";
+}
+`, "m")
+	if err != nil {
+		t.Fatalf("ParseUsageMode: %v", err)
+	}
+	plan := cfg.CompiledPlan(nil)
+	var copyCount int
+	for _, f := range plan.Facts {
+		if f.Dimension == "cache_explicit" && f.CopyToRoot {
+			copyCount++
+		}
+	}
+	if copyCount != 1 {
+		t.Errorf("facts with copy_to_root=true: got %d, want 1", copyCount)
+	}
+}

@@ -7,7 +7,12 @@ import (
 )
 
 type usageRootConfig struct {
-	Path          string
+	Path string
+	// Key, when non-empty, stores the extracted value under this key in the
+	// merged usage dict instead of flattening its fields. Use this to preserve
+	// the sub-object's identity (e.g. key="tool_usage" keeps
+	// merged["tool_usage"] = {…} rather than merging its fields into the root).
+	Key           string
 	Event         string
 	EventOptional bool
 	ExcludeFields []string
@@ -46,10 +51,24 @@ func extractUsageRootWithEvent(event string, reqRoot, respRoot map[string]any, r
 		for _, value := range values {
 			obj, ok := value.(map[string]any)
 			if !ok {
-				// Scalar path (e.g. path="$.duration"): contribute {last_segment: value}
-				// so individual root fields can be captured without pulling the whole root.
-				if key := lastScalarPathKey(rootCfg.Path); key != "" {
-					mergeUsageRootPreferNonZero(merged, map[string]any{key: value})
+				// Scalar path: store under explicit key or derive key from last path segment.
+				storeKey := rootCfg.Key
+				if storeKey == "" {
+					storeKey = lastScalarPathKey(rootCfg.Path)
+				}
+				if storeKey != "" {
+					mergeUsageRootPreferNonZero(merged, map[string]any{storeKey: value})
+				}
+				continue
+			}
+			if rootCfg.Key != "" {
+				// Keyed merge: preserve the sub-object under its own name rather than
+				// flattening its fields into the usage root dict.
+				existing, hasExisting := merged[rootCfg.Key]
+				if existingMap, ok := existing.(map[string]any); ok && hasExisting {
+					mergeUsageRootPreferNonZero(existingMap, obj)
+				} else {
+					merged[rootCfg.Key] = cloneUsageRootValue(obj)
 				}
 				continue
 			}

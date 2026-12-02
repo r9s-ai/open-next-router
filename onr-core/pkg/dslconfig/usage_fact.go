@@ -42,6 +42,14 @@ type usageFactConfig struct {
 	// Scale multiplies the extracted quantity when > 0 (e.g. 0.001 converts
 	// milliseconds to seconds). 0 means no scaling.
 	Scale float64
+
+	// CopyToRoot, when true on any rule for a dimension, writes that dimension's
+	// merged aggregate value into UpstreamUsageRoot under the dimension name after
+	// fact extraction. Intended for computed flags (e.g. cache_explicit) derived
+	// from request-body scanning that would otherwise only appear in DebugFacts.
+	// The flag is OR-ed across all rules of the same dimension during mergeUsageFactEvals,
+	// so setting it on one rule is sufficient.
+	CopyToRoot bool
 }
 
 // UsageFactRule describes one usage_fact extraction rule in DSL/runtime.
@@ -70,6 +78,7 @@ type usageFactEval struct {
 var defaultUsageDimensionRegistry = NewUsageDimensionRegistry(
 	UsageDimension{Dimension: "input", Unit: "token"},
 	UsageDimension{Dimension: "output", Unit: "token"},
+	UsageDimension{Dimension: "output.reasoning", Unit: "token"},
 	UsageDimension{Dimension: "input.image", Unit: "token"},
 	UsageDimension{Dimension: "input.video", Unit: "token"},
 	UsageDimension{Dimension: "input.audio", Unit: "token"},
@@ -81,8 +90,14 @@ var defaultUsageDimensionRegistry = NewUsageDimensionRegistry(
 	UsageDimension{Dimension: "input.image", Unit: "image"},
 	UsageDimension{Dimension: "cache_read", Unit: "token"},
 	UsageDimension{Dimension: "cache_write", Unit: "token"},
+	UsageDimension{Dimension: "cache_explicit", Unit: "bool"},
 	UsageDimension{Dimension: "server_tool.web_search", Unit: "call"},
+	UsageDimension{Dimension: "server_tool.web_extractor", Unit: "call"},
+	UsageDimension{Dimension: "server_tool.web_search_image", Unit: "call"},
+	UsageDimension{Dimension: "server_tool.image_search", Unit: "call"},
+	UsageDimension{Dimension: "server_tool.code_interpreter", Unit: "call"},
 	UsageDimension{Dimension: "server_tool.file_search", Unit: "call"},
+	UsageDimension{Dimension: "server_tool.pdf_understanding", Unit: "call"},
 	UsageDimension{Dimension: "image.generate", Unit: "image"},
 	UsageDimension{Dimension: "image.edit", Unit: "image"},
 	UsageDimension{Dimension: "image.variation", Unit: "image"},
@@ -228,6 +243,8 @@ func mergeUsageFactEvals(evals []usageFactEval) []usageFactEval {
 		key := usageFactEvalMergeKey(eval.cfg)
 		if idx, ok := indexByKey[key]; ok {
 			merged[idx].quantity += eval.quantity
+			// Preserve copy_to_root if any rule for this dimension requested it.
+			merged[idx].cfg.CopyToRoot = merged[idx].cfg.CopyToRoot || eval.cfg.CopyToRoot
 			continue
 		}
 		indexByKey[key] = len(merged)
@@ -515,6 +532,7 @@ func extractCustomUsageWithEvent(event string, reqRoot, respRoot, derivedRoot ma
 	usageRoot := extractUsageRootWithEvent(event, reqRoot, respRoot, cfg.usageRoots)
 	evals = append(evals, evaluateUsageFactConfigGroupsWithEvent(event, reqRoot, respRoot, usageRoot, derivedRoot, len(cfg.usageRoots) > 0, cfg.factGroups, len(cfg.facts))...)
 	evals = mergeUsageFactEvals(evals)
+	usageRoot = copyFactsToUsageRoot(evals, usageRoot, buildCopyToRootKeys(cfg.facts))
 
 	usage, cachedTokens := projectUsageFromFacts(evals, len(cfg.usageRoots) > 0)
 	if cfg.TotalTokensExpr != nil {
@@ -529,6 +547,7 @@ func extractCustomUsageFromMergedUsageRoot(reqRoot, usageRoot, derivedRoot map[s
 	evals := make([]usageFactEval, 0, len(cfg.facts))
 	evals = append(evals, evaluateUsageFactConfigGroupsWithEvent("", reqRoot, nil, usageRoot, derivedRoot, true, cfg.factGroups, len(cfg.facts))...)
 	evals = mergeUsageFactEvals(evals)
+	usageRoot = copyFactsToUsageRoot(evals, usageRoot, buildCopyToRootKeys(cfg.facts))
 
 	usage, cachedTokens := projectUsageFromFacts(evals, true)
 	// Stream final-stage facts already read from the merged usage root. Total is
@@ -537,6 +556,52 @@ func extractCustomUsageFromMergedUsageRoot(reqRoot, usageRoot, derivedRoot map[s
 	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 	usage.UsageRoot = cloneUsageRootValue(usageRoot)
 	return usage, cachedTokens
+}
+
+// buildCopyToRootKeys returns the set of dimension+unit keys for which any
+// configured usage_fact rule has CopyToRoot=true. Used by copyFactsToUsageRoot
+// to decide which dimensions to reflect into the usage root dict.
+func buildCopyToRootKeys(facts []usageFactConfig) map[usageFactKey]struct{} {
+	var out map[usageFactKey]struct{}
+	for _, f := range facts {
+		if f.CopyToRoot {
+			if out == nil {
+				out = make(map[usageFactKey]struct{})
+			}
+			out[normalizeUsageFactKey(f.Dimension, f.Unit)] = struct{}{}
+		}
+	}
+	return out
+}
+
+// copyFactsToUsageRoot writes matched facts whose dimension+unit appears in
+// copyKeys into the usage root dict under the dimension name. copyKeys is built
+// from all configured facts (not just matched ones) so that copy_to_root=true on
+// any rule for a dimension guarantees the copy even when a different rule fires.
+// The returned map is non-nil when at least one fact was copied and usageRoot was nil.
+func copyFactsToUsageRoot(evals []usageFactEval, usageRoot map[string]any, copyKeys map[usageFactKey]struct{}) map[string]any {
+	if len(copyKeys) == 0 {
+		return usageRoot
+	}
+	for _, eval := range evals {
+		if !eval.matched {
+			continue
+		}
+		k := normalizeUsageFactKey(eval.cfg.Dimension, eval.cfg.Unit)
+		if _, ok := copyKeys[k]; !ok {
+			continue
+		}
+		if usageRoot == nil {
+			usageRoot = map[string]any{}
+		}
+		key := eval.cfg.Dimension
+		if strings.EqualFold(strings.TrimSpace(eval.cfg.Unit), "bool") {
+			usageRoot[key] = eval.quantity != 0
+		} else {
+			usageRoot[key] = eval.quantity
+		}
+	}
+	return usageRoot
 }
 
 func buildUsageFlatFields(facts []usageFactEval) map[string]any {
@@ -586,6 +651,7 @@ func buildUsageDebugFacts(facts []usageFactEval, usageRootConfigured bool) []Usa
 			WhenPath:      fact.cfg.WhenPath,
 			WhenEq:        fact.cfg.WhenEq,
 			Scale:         fact.cfg.Scale,
+			CopyToRoot:    fact.cfg.CopyToRoot,
 		}
 		if len(fact.cfg.Attrs) > 0 {
 			attrs := make(map[string]string, len(fact.cfg.Attrs))
