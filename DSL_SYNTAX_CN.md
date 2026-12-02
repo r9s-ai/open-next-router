@@ -1208,7 +1208,7 @@ metrics {
 - 流式提取时，ONR 会先在每个 chunk 中合并 `usage_root`，等 stream 结束后再从合并结果执行默认 source / `source=usage` 的 `usage_fact`；显式 `source=response` / `request` / `derived` 的事实仍在 chunk 阶段按自己的 source 与 event 执行。
 - `event="a|b"` 可用于匹配多个 SSE 事件名。
 - `event_optional=true` 可选，需要与 `event="..."` 一起使用，用于兼容上游有时不带 SSE `event:` 的情况。
-- `exclude="field_a|field_b"` 会在合并前从提取出的 usage 对象里删除顶层字段；不支持 JSONPath 或嵌套路径。
+- `exclude="field_a|field_b"` 会在合并前从提取出的 usage 对象里删除顶层字段；不支持 JSONPath 或嵌套路径。作用域限制：路径命中标量时 exclude 不生效；其他 `usage_root` 规则仍可重新引入同名字段；这是按规则的局部过滤，不能作为全局日志脱敏保证。
 - `usage_root` 不支持 `name`，统一合并为一个 usage 对象。
 - 需要继续从原始响应读取的事实应显式写 `source="response"`，例如：
 
@@ -1247,6 +1247,7 @@ metrics {
 - 完成 fallback 选择后，计费身份相同的命中规则会输出为一条规范化事实，其数量为各规则数量之和。属性不同的规则仍保持为独立事实，例如 `attr.ttl="5m"` 与 `attr.ttl="1h"`
 - 合并后的事实保留声明顺序中第一条命中规则的提取和调试元数据，因此其数量可能还包含后续同计费身份规则读取到的值
 - `fallback=true` 用于在更具体的事实不存在时回退到总量字段
+- `copy_to_root=true` 把此 fact 的值以维度名为键写入 UsageRoot（access_log），用于对只出现在 DebugFacts 里的 computed fact（如 bool 标记）做可观测性补充。写入语义为后写覆盖：同一维度的多条命中规则依次覆盖，不累加。对 bool 维度无影响（任意规则命中值均为 true）；对数值维度，若存在多条可同时命中的 attr-gated 规则（如两个 TTL bucket 同时触发），UsageRoot 只保留最后写入的那条规则的数量，不是各规则之和——per-dimension 总量请从 DebugFacts 读取。该标志在同维度+单位的所有规则中取 OR，只需在一条规则上声明。
 - `source` 在配置了 `usage_root` 时默认是 `usage`，否则默认是 `response`
 - `source=usage` 表示从 `usage_root` 合并后的 usage 对象读取；`source=response` 表示从当前响应 JSON 提取；`source=request` 表示从当前请求 JSON 提取；`source=derived` 表示从 ONR 运行时派生出的聚合结果提取
 - 当前不支持除 `usage` / `response` / `request` / `derived` 之外的其他 `source`
@@ -2174,7 +2175,7 @@ Multiple: yes
 - `path` 必填，必须以 `$.` 开头。
 - `event` 可选，只对流式 SSE 提取有意义，支持用 `|` 配置多个事件名。
 - `event_optional=true` 必须与 `event` 同时出现。
-- `exclude` 可选，会在合并前从提取出的 usage 对象里删除顶层字段。
+- `exclude` 可选，会在合并前从提取出的 usage 对象里删除顶层字段。作用域：路径命中标量时不生效；其他 `usage_root` 规则仍可重新引入同名字段；不能作为全局日志脱敏保证。
 - 多条 `usage_root` 命中时会合并成一个 usage 对象。
 - `usage_root` 不支持 `name`。
 
@@ -2205,6 +2206,7 @@ usage_fact audio.stt second path="$.input_token_details.audio_tokens" scale=0.04
 - `attr.modality` 对 `cache_read token` 有特殊含义，用于表达上游真实返回的分模态 cached token。支持值为 `text` / `image` / `audio` / `video`；OpenAI cache detail 使用 text/image/audio，Gemini cache detail 使用 text/image/audio/video。
 - 同一 `dimension + unit` 可以出现多条规则；所有命中的非 fallback 规则会累计求和。
 - `fallback=true` 表示在同一 `dimension + unit` 没有更具体事实时再生效。
+- `copy_to_root=true` 把此 fact 的值以维度名为键写入 UsageRoot（access_log），用于对只出现在 DebugFacts 里的 computed fact 做可观测性补充。写入语义为后写覆盖：同一维度的多条命中规则依次覆盖，不累加。对 bool 维度无影响（任意规则命中值均为 true）；对数值维度，若存在多条可同时命中的 attr-gated 规则，UsageRoot 只保留最后写入的那条规则的数量，不是各规则之和——per-dimension 总量请从 DebugFacts 读取。该标志在同维度+单位的所有规则中取 OR，只需在一条规则上声明。
 - `scale=<正数>` 对提取出的数量做乘法缩放，用于单位换算；例如上游返回毫秒时：`usage_fact audio.tts second path="$.extra_info.audio_length" scale=0.001;`。缺省不缩放。
 - `source` 在配置了 `usage_root` 时默认是 `usage`，否则默认是 `response`；当前支持 `usage` / `response` / `request` / `derived`。
 - `usage` / `response` / `request` / `derived` 之外的其他 `source` 会在校验阶段直接报错。
