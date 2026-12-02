@@ -15,6 +15,20 @@ type usageRootConfig struct {
 	Key           string
 	Event         string
 	EventOptional bool
+	// ExcludeFields lists top-level key names to drop from the map object
+	// extracted by this rule before it is merged into the shared usage dict.
+	//
+	// Scope limitations — callers must be aware of two cases where exclusion
+	// does not take effect:
+	//   1. Scalar paths: when the resolved value is not a map[string]any (e.g. a
+	//      number or string), this list is ignored entirely; there are no fields
+	//      to exclude from a scalar.
+	//   2. Multi-rule merges: exclusion is applied per-rule, not globally. If a
+	//      second usage_root rule (without a matching ExcludeFields entry)
+	//      introduces the same key into the merged dict, that key will appear in
+	//      the final result. ExcludeFields is not a global access-log
+	//      desensitization guarantee; it only prevents this rule's extracted
+	//      object from contributing the listed keys.
 	ExcludeFields []string
 	// Source controls which request body the path is evaluated against.
 	// "request" reads from the upstream-sent request root; empty or "response"

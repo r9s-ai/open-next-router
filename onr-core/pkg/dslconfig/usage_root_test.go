@@ -367,6 +367,52 @@ func TestExtractUsageRoot_KeyedMerge_ExcludeApplied_ExistingEntry(t *testing.T) 
 	}
 }
 
+// exclude= on one rule does not prevent another rule (without exclude=) from
+// introducing the same key into the merged result. ExcludeFields is per-rule,
+// not a global filter over the final merged dict.
+func TestExtractUsageRoot_FlatMerge_ExcludeDoesNotAffectOtherRules(t *testing.T) {
+	roots := []usageRootConfig{
+		{Path: "$.usage_a", ExcludeFields: []string{"secret"}},
+		{Path: "$.usage_b"}, // no ExcludeFields — will re-introduce "secret"
+	}
+	respRoot := map[string]any{
+		"usage_a": map[string]any{"tokens": float64(10), "secret": "from_a"},
+		"usage_b": map[string]any{"secret": "from_b"},
+	}
+	got := extractUsageRootWithEvent("", nil, respRoot, roots)
+	if got == nil {
+		t.Fatal("expected non-nil merged root")
+	}
+	// rule A's exclude removed "secret" from usage_a, but rule B re-introduced it.
+	if _, present := got["secret"]; !present {
+		t.Error("expected \"secret\" to appear from rule B (no exclude= set on that rule)")
+	}
+	if v, _ := got["tokens"].(float64); v != 10 {
+		t.Errorf("tokens = %v, want 10", v)
+	}
+}
+
+// ExcludeFields is silently ignored when the path resolves to a scalar (non-map)
+// value: there are no top-level fields to drop from a string or number.
+func TestExtractUsageRoot_ScalarPath_ExcludeFieldsIgnored(t *testing.T) {
+	roots := []usageRootConfig{
+		// "output_tokens" is in ExcludeFields but the path resolves to a scalar —
+		// the list has no effect and the value is stored under the derived key.
+		{Path: "$.input_tokens", ExcludeFields: []string{"output_tokens"}},
+	}
+	respRoot := map[string]any{
+		"input_tokens": float64(42),
+	}
+	got := extractUsageRootWithEvent("", nil, respRoot, roots)
+	if got == nil {
+		t.Fatal("expected non-nil merged root")
+	}
+	// Scalar value is stored under the derived key "input_tokens".
+	if v, _ := got["input_tokens"].(float64); v != 42 {
+		t.Errorf("input_tokens = %v, want 42", v)
+	}
+}
+
 // DSL round-trip: ParseUsageMode correctly parses usage_root with source=request.
 func TestParseUsageMode_UsageRootSourceRequest(t *testing.T) {
 	cfg, err := ParseUsageMode("usage_modes.conf", `
