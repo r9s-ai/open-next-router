@@ -307,6 +307,66 @@ usage_mode "qwen_resp" {
 	}
 }
 
+// key= combined with exclude= must strip excluded fields from the stored sub-object.
+func TestExtractUsageRoot_KeyedMerge_ExcludeApplied(t *testing.T) {
+	roots := []usageRootConfig{
+		{Path: "$.tool_usage", Key: "tool_usage", ExcludeFields: []string{"secret"}},
+	}
+	respRoot := map[string]any{
+		"tool_usage": map[string]any{
+			"web_search": map[string]any{"num_requests": float64(3)},
+			"secret":     "should-be-removed",
+		},
+	}
+	got := extractUsageRootWithEvent("", nil, respRoot, roots)
+	if got == nil {
+		t.Fatal("expected non-nil merged root")
+	}
+	tu, ok := got["tool_usage"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool_usage = %T, want map", got["tool_usage"])
+	}
+	if _, present := tu["secret"]; present {
+		t.Error("excluded field \"secret\" must not appear inside keyed sub-object")
+	}
+	ws, ok := tu["web_search"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool_usage.web_search = %T, want map", tu["web_search"])
+	}
+	if v, _ := ws["num_requests"].(float64); v != 3 {
+		t.Errorf("tool_usage.web_search.num_requests = %v, want 3", v)
+	}
+}
+
+// key= + exclude= must also strip excluded fields when merging into an existing keyed entry.
+func TestExtractUsageRoot_KeyedMerge_ExcludeApplied_ExistingEntry(t *testing.T) {
+	roots := []usageRootConfig{
+		{Path: "$.first", Key: "tool_usage", ExcludeFields: []string{"secret"}},
+		{Path: "$.second", Key: "tool_usage", ExcludeFields: []string{"secret"}},
+	}
+	respRoot := map[string]any{
+		"first":  map[string]any{"a": float64(1), "secret": "bad"},
+		"second": map[string]any{"b": float64(2), "secret": "also-bad"},
+	}
+	got := extractUsageRootWithEvent("", nil, respRoot, roots)
+	if got == nil {
+		t.Fatal("expected non-nil merged root")
+	}
+	tu, ok := got["tool_usage"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool_usage = %T, want map", got["tool_usage"])
+	}
+	if _, present := tu["secret"]; present {
+		t.Error("excluded field \"secret\" must not appear inside keyed sub-object after merge")
+	}
+	if v, _ := tu["a"].(float64); v != 1 {
+		t.Errorf("tool_usage.a = %v, want 1", v)
+	}
+	if v, _ := tu["b"].(float64); v != 2 {
+		t.Errorf("tool_usage.b = %v, want 2", v)
+	}
+}
+
 // DSL round-trip: ParseUsageMode correctly parses usage_root with source=request.
 func TestParseUsageMode_UsageRootSourceRequest(t *testing.T) {
 	cfg, err := ParseUsageMode("usage_modes.conf", `

@@ -61,6 +61,7 @@ func extractUsageRootWithEvent(event string, reqRoot, respRoot map[string]any, r
 				}
 				continue
 			}
+			obj = cloneUsageRootValueWithExcludedFields(obj, rootCfg.ExcludeFields)
 			if rootCfg.Key != "" {
 				// Keyed merge: preserve the sub-object under its own name rather than
 				// flattening its fields into the usage root dict.
@@ -68,11 +69,10 @@ func extractUsageRootWithEvent(event string, reqRoot, respRoot map[string]any, r
 				if existingMap, ok := existing.(map[string]any); ok && hasExisting {
 					mergeUsageRootPreferNonZero(existingMap, obj)
 				} else {
-					merged[rootCfg.Key] = cloneUsageRootValue(obj)
+					merged[rootCfg.Key] = obj
 				}
 				continue
 			}
-			obj = cloneUsageRootValueWithExcludedFields(obj, rootCfg.ExcludeFields)
 			mergeUsageRootPreferNonZero(merged, obj)
 		}
 	}

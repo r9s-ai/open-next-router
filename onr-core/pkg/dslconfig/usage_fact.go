@@ -579,6 +579,20 @@ func buildCopyToRootKeys(facts []usageFactConfig) map[usageFactKey]struct{} {
 // from all configured facts (not just matched ones) so that copy_to_root=true on
 // any rule for a dimension guarantees the copy even when a different rule fires.
 // The returned map is non-nil when at least one fact was copied and usageRoot was nil.
+//
+// Write semantics — last-write-wins per dimension key:
+//   - Each matched eval for the same dimension overwrites the previous value in usageRoot.
+//   - This is intentional for bool dimensions (e.g. cache_explicit): multiple rules that
+//     scan different request paths may all match and all produce "true"; the final value
+//     is still correct because every write is the same.
+//   - For numeric dimensions, copy_to_root writes only the last matched eval's quantity,
+//     not the sum across all matching evals. If a numeric dimension has multiple rules with
+//     different Attrs that can match simultaneously (e.g. two TTL buckets that both fire),
+//     copy_to_root will reflect only the last quantity — the per-dimension total in
+//     DebugFacts / buildUsageFlatFields is the authoritative aggregated value.
+//   - Consequence: copy_to_root is safe for single-rule-per-dimension bool flags and
+//     for observability hints where the last-seen value is acceptable. Do not use it as a
+//     substitute for DebugFacts when precise per-Attrs aggregation is required.
 func copyFactsToUsageRoot(evals []usageFactEval, usageRoot map[string]any, copyKeys map[usageFactKey]struct{}) map[string]any {
 	if len(copyKeys) == 0 {
 		return usageRoot
