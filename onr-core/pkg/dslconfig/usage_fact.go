@@ -43,12 +43,12 @@ type usageFactConfig struct {
 	// milliseconds to seconds). 0 means no scaling.
 	Scale float64
 
-	// CopyToRoot, when true on any rule for a dimension, writes that dimension's
-	// merged aggregate value into UpstreamUsageRoot under the dimension name after
-	// fact extraction. Intended for computed flags (e.g. cache_explicit) derived
-	// from request-body scanning that would otherwise only appear in DebugFacts.
-	// The flag is OR-ed across all rules of the same dimension during mergeUsageFactEvals,
-	// so setting it on one rule is sufficient.
+	// CopyToRoot, when true on any rule for a given dimension+unit, writes this
+	// fact's value into UpstreamUsageRoot under the dimension name via last-write-wins
+	// semantics after fact extraction. Intended for computed flags (e.g. cache_explicit)
+	// derived from request-body scanning that would otherwise only appear in DebugFacts.
+	// The flag is OR-ed across all rules of the same dimension+unit, so setting it on
+	// one rule is sufficient.
 	CopyToRoot bool
 }
 
@@ -243,7 +243,7 @@ func mergeUsageFactEvals(evals []usageFactEval) []usageFactEval {
 		key := usageFactEvalMergeKey(eval.cfg)
 		if idx, ok := indexByKey[key]; ok {
 			merged[idx].quantity += eval.quantity
-			// Preserve copy_to_root if any rule for this dimension requested it.
+			// Preserve copy_to_root if any rule for this dimension+unit requested it.
 			merged[idx].cfg.CopyToRoot = merged[idx].cfg.CopyToRoot || eval.cfg.CopyToRoot
 			continue
 		}
@@ -577,7 +577,7 @@ func buildCopyToRootKeys(facts []usageFactConfig) map[usageFactKey]struct{} {
 // copyFactsToUsageRoot writes matched facts whose dimension+unit appears in
 // copyKeys into the usage root dict under the dimension name. copyKeys is built
 // from all configured facts (not just matched ones) so that copy_to_root=true on
-// any rule for a dimension guarantees the copy even when a different rule fires.
+// any rule for a dimension+unit guarantees the copy even when a different rule fires.
 // The returned map is non-nil when at least one fact was copied and usageRoot was nil.
 //
 // Write semantics — last-write-wins per dimension key:
