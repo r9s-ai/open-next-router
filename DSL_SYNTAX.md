@@ -1177,7 +1177,7 @@ metrics {
 - For stream extraction, ONR merges `usage_root` from each chunk first, then runs default-source / `source=usage` facts once at stream end. Explicit `source=response`, `request`, and `derived` facts still run during chunk processing according to their own source and event filters.
 - `event="a|b"` may match multiple SSE event names.
 - `event_optional=true` must be used together with `event="..."`.
-- `exclude="field_a|field_b"` removes top-level fields from the extracted usage object before it is merged. It does not accept JSONPath or nested paths.
+- `exclude="field_a|field_b"` removes top-level fields from the extracted usage object before it is merged. It does not accept JSONPath or nested paths. Scope: applies only when the path resolves to a map object (scalar values are unaffected); other `usage_root` rules may still re-introduce the same key into the merged dict; this is a per-rule filter, not a global access-log desensitization guarantee.
 - `usage_root` does not support `name`.
 - Use `source="response"` on a `usage_fact` that must still read from the raw response payload.
 
@@ -2337,7 +2337,7 @@ Multiple: yes
 - `path` is required and must start with `$.`.
 - `event` is optional and only applies to stream extraction.
 - `event_optional=true` requires `event`.
-- `exclude` is optional and removes top-level fields from the extracted usage object before merging.
+- `exclude` is optional and removes top-level fields from the extracted usage object before merging. Scope: applies only when the path resolves to a map (scalar values are unaffected); other `usage_root` rules may still re-introduce the same key; not a global access-log desensitization guarantee.
 - Multiple matched usage roots are merged into one usage object.
 - `usage_root` does not support `name`.
 
@@ -2366,6 +2366,7 @@ usage_fact audio.stt second path="$.input_token_details.audio_tokens" scale=0.04
 - `attr.modality` is meaningful for `cache_read token` when an upstream reports real per-modality cached token counts. Supported values are `text`, `image`, `audio`, and `video`; OpenAI cache detail uses text/image/audio, while Gemini cache detail uses text/image/audio/video.
 - Multiple rules may share the same `dimension + unit`; all matched non-fallback rules are summed.
 - `fallback=true` means the fact applies only when no more specific fact exists for the same `dimension + unit`.
+- `copy_to_root=true` writes this fact's value into UsageRoot (access_log) under the dimension name, making computed facts (e.g. bool flags derived from request scanning) visible in access logs without having to read DebugFacts. Write semantics are last-write-wins per dimension key: each matched eval overwrites the previous entry. For bool dimensions this is typically harmless when all matching rules produce the same value (the common pattern for `expr="1"` flags where any match means true); if rules produce different values, last-write-wins still applies. For numeric dimensions with multiple attr-gated rules that can match simultaneously (e.g. two TTL buckets both firing), only the last eval's quantity is written, not the sum; use DebugFacts for the authoritative aggregated total. The flag is OR-ed across all rules of the same `dimension + unit`; it only needs to be declared on one rule.
 - `scale=<positive number>` multiplies the extracted quantity, for unit conversion; e.g. upstream milliseconds: `usage_fact audio.tts second path="$.extra_info.audio_length" scale=0.001;`. Default is no scaling.
 - `source` defaults to `usage` when `usage_root` is configured, otherwise it defaults to `response`; current values are `usage`, `response`, `request`, and `derived`.
 - `dimension` is a flat string key; `.` is part of the name and does not imply nesting.

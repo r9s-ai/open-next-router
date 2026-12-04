@@ -7,9 +7,28 @@ import (
 )
 
 type usageRootConfig struct {
-	Path          string
+	Path string
+	// Key, when non-empty, stores the extracted value under this key in the
+	// merged usage dict instead of flattening its fields. Use this to preserve
+	// the sub-object's identity (e.g. key="tool_usage" keeps
+	// merged["tool_usage"] = {…} rather than merging its fields into the root).
+	Key           string
 	Event         string
 	EventOptional bool
+	// ExcludeFields lists top-level key names to drop from the map object
+	// extracted by this rule before it is merged into the shared usage dict.
+	//
+	// Scope limitations — callers must be aware of two cases where exclusion
+	// does not take effect:
+	//   1. Scalar paths: when the resolved value is not a map[string]any (e.g. a
+	//      number or string), this list is ignored entirely; there are no fields
+	//      to exclude from a scalar.
+	//   2. Multi-rule merges: exclusion is applied per-rule, not globally. If a
+	//      second usage_root rule (without a matching ExcludeFields entry)
+	//      introduces the same key into the merged dict, that key will appear in
+	//      the final result. ExcludeFields is not a global access-log
+	//      desensitization guarantee; it only prevents this rule's extracted
+	//      object from contributing the listed keys.
 	ExcludeFields []string
 	// Source controls which request body the path is evaluated against.
 	// "request" reads from the upstream-sent request root; empty or "response"
@@ -46,14 +65,28 @@ func extractUsageRootWithEvent(event string, reqRoot, respRoot map[string]any, r
 		for _, value := range values {
 			obj, ok := value.(map[string]any)
 			if !ok {
-				// Scalar path (e.g. path="$.duration"): contribute {last_segment: value}
-				// so individual root fields can be captured without pulling the whole root.
-				if key := lastScalarPathKey(rootCfg.Path); key != "" {
-					mergeUsageRootPreferNonZero(merged, map[string]any{key: value})
+				// Scalar path: store under explicit key or derive key from last path segment.
+				storeKey := rootCfg.Key
+				if storeKey == "" {
+					storeKey = lastScalarPathKey(rootCfg.Path)
+				}
+				if storeKey != "" {
+					mergeUsageRootPreferNonZero(merged, map[string]any{storeKey: value})
 				}
 				continue
 			}
 			obj = cloneUsageRootValueWithExcludedFields(obj, rootCfg.ExcludeFields)
+			if rootCfg.Key != "" {
+				// Keyed merge: preserve the sub-object under its own name rather than
+				// flattening its fields into the usage root dict.
+				existing, hasExisting := merged[rootCfg.Key]
+				if existingMap, ok := existing.(map[string]any); ok && hasExisting {
+					mergeUsageRootPreferNonZero(existingMap, obj)
+				} else {
+					merged[rootCfg.Key] = obj
+				}
+				continue
+			}
 			mergeUsageRootPreferNonZero(merged, obj)
 		}
 	}

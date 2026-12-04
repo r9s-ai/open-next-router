@@ -99,6 +99,7 @@ func cloneUsageFactsForIntrospection(facts []usageFactConfig, usageRootConfigure
 			WhenPath:      fact.WhenPath,
 			WhenEq:        fact.WhenEq,
 			Scale:         fact.Scale,
+			CopyToRoot:    fact.CopyToRoot,
 		}
 		if fact.Expr != nil {
 			item.Expr = usageExprString(fact.Expr)
