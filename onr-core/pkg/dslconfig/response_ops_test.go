@@ -575,11 +575,11 @@ func TestTransformSSEEventDataJSON_LargeJSONEvent(t *testing.T) {
 }
 
 // TestTransformSSEEventDataJSON_RejectsLineTooLong verifies that a line
-// exceeding maxSSELineBytes returns ErrSSELineTooLong.
+// exceeding MaxSSELineBytes returns ErrSSELineTooLong.
 func TestTransformSSEEventDataJSON_RejectsLineTooLong(t *testing.T) {
-	orig := maxSSELineBytes
-	maxSSELineBytes = 10
-	defer func() { maxSSELineBytes = orig }()
+	orig := MaxSSELineBytes
+	MaxSSELineBytes = 10
+	defer func() { MaxSSELineBytes = orig }()
 
 	// 11-byte line (without \n) exceeds the limit of 10
 	in := strings.Repeat("x", 11) + "\n\n"
@@ -593,9 +593,9 @@ func TestTransformSSEEventDataJSON_RejectsLineTooLong(t *testing.T) {
 // ReadBytes('\n') would allocate the full payload before checking; readBoundedLine
 // checks after each fragment so the error fires within one buffer-worth of the limit.
 func TestTransformSSEEventDataJSON_RejectsLineTooLong_NoNewline(t *testing.T) {
-	orig := maxSSELineBytes
-	maxSSELineBytes = 10
-	defer func() { maxSSELineBytes = orig }()
+	orig := MaxSSELineBytes
+	MaxSSELineBytes = 10
+	defer func() { MaxSSELineBytes = orig }()
 
 	// 11 bytes, no \n at all — stream ends at EOF without a line boundary
 	in := strings.Repeat("x", 11)
@@ -605,11 +605,11 @@ func TestTransformSSEEventDataJSON_RejectsLineTooLong_NoNewline(t *testing.T) {
 }
 
 // TestTransformSSEEventDataJSON_RejectsEventTooLarge verifies that an event
-// whose accumulated line bytes exceed maxSSEEventBytes returns ErrSSEEventTooLarge.
+// whose accumulated line bytes exceed MaxSSEEventBytes returns ErrSSEEventTooLarge.
 func TestTransformSSEEventDataJSON_RejectsEventTooLarge(t *testing.T) {
-	orig := maxSSEEventBytes
-	maxSSEEventBytes = 20
-	defer func() { maxSSEEventBytes = orig }()
+	orig := MaxSSEEventBytes
+	MaxSSEEventBytes = 20
+	defer func() { MaxSSEEventBytes = orig }()
 
 	// Two lines totalling 22 bytes (> 20) within the same event
 	in := strings.Repeat("a", 12) + "\n" + strings.Repeat("b", 10) + "\n\n"
@@ -619,11 +619,11 @@ func TestTransformSSEEventDataJSON_RejectsEventTooLarge(t *testing.T) {
 }
 
 // TestSSEEventDataJSONWriter_RejectsLineTooLong verifies that Write returns
-// ErrSSELineTooLong when the partial buffer would exceed maxSSELineBytes.
+// ErrSSELineTooLong when the partial buffer would exceed MaxSSELineBytes.
 func TestSSEEventDataJSONWriter_RejectsLineTooLong(t *testing.T) {
-	orig := maxSSELineBytes
-	maxSSELineBytes = 10
-	defer func() { maxSSELineBytes = orig }()
+	orig := MaxSSELineBytes
+	MaxSSELineBytes = 10
+	defer func() { MaxSSELineBytes = orig }()
 
 	w := NewSSEEventDataJSONWriter(io.Discard, &dslmeta.Meta{}, nil, nil)
 	// 11 bytes without \n — partial accumulation exceeds limit
@@ -636,23 +636,23 @@ func TestSSEEventDataJSONWriter_RejectsLineTooLong(t *testing.T) {
 // When p contains a valid first line followed by an over-limit second line,
 // the first line's bytes are reported as consumed so callers do not retry them.
 func TestSSEEventDataJSONWriter_Write_ReportsConsumedBytesOnError(t *testing.T) {
-	orig := maxSSELineBytes
-	maxSSELineBytes = 5
-	defer func() { maxSSELineBytes = orig }()
+	orig := MaxSSELineBytes
+	MaxSSELineBytes = 5
+	defer func() { MaxSSELineBytes = orig }()
 
 	w := NewSSEEventDataJSONWriter(io.Discard, &dslmeta.Meta{}, nil, nil)
-	// "ok\n" (3 bytes) fits and is consumed; "toolong\n" exceeds maxSSELineBytes=5.
+	// "ok\n" (3 bytes) fits and is consumed; "toolong\n" exceeds MaxSSELineBytes=5.
 	n, err := w.Write([]byte("ok\ntoolong\n"))
 	require.ErrorIs(t, err, ErrSSELineTooLong)
 	require.Equal(t, 3, n) // "ok\n" was consumed before the error
 }
 
 // TestSSEEventDataJSONWriter_RejectsEventTooLarge verifies that Write returns
-// ErrSSEEventTooLarge when the event accumulation would exceed maxSSEEventBytes.
+// ErrSSEEventTooLarge when the event accumulation would exceed MaxSSEEventBytes.
 func TestSSEEventDataJSONWriter_RejectsEventTooLarge(t *testing.T) {
-	orig := maxSSEEventBytes
-	maxSSEEventBytes = 20
-	defer func() { maxSSEEventBytes = orig }()
+	orig := MaxSSEEventBytes
+	MaxSSEEventBytes = 20
+	defer func() { MaxSSEEventBytes = orig }()
 
 	w := NewSSEEventDataJSONWriter(io.Discard, &dslmeta.Meta{}, nil, nil)
 	// First line: 12 bytes, fits
@@ -664,11 +664,11 @@ func TestSSEEventDataJSONWriter_RejectsEventTooLarge(t *testing.T) {
 }
 
 // TestTransformSSEEventDataJSON_RejectsTooManyLines verifies that addLine
-// returns ErrSSETooManyLines once the per-event line count exceeds maxSSELinesPerEvent.
+// returns ErrSSETooManyLines once the per-event line count exceeds MaxSSELinesPerEvent.
 func TestTransformSSEEventDataJSON_RejectsTooManyLines(t *testing.T) {
-	orig := maxSSELinesPerEvent
-	maxSSELinesPerEvent = 3
-	defer func() { maxSSELinesPerEvent = orig }()
+	orig := MaxSSELinesPerEvent
+	MaxSSELinesPerEvent = 3
+	defer func() { MaxSSELinesPerEvent = orig }()
 
 	// 4 lines in one event (no blank line separator between them) exceeds limit of 3
 	in := "data: x\ndata: x\ndata: x\ndata: x\n\n"
@@ -678,11 +678,11 @@ func TestTransformSSEEventDataJSON_RejectsTooManyLines(t *testing.T) {
 }
 
 // TestSSEEventDataJSONWriter_RejectsTooManyLines verifies Write returns
-// ErrSSETooManyLines once the per-event line count exceeds maxSSELinesPerEvent.
+// ErrSSETooManyLines once the per-event line count exceeds MaxSSELinesPerEvent.
 func TestSSEEventDataJSONWriter_RejectsTooManyLines(t *testing.T) {
-	orig := maxSSELinesPerEvent
-	maxSSELinesPerEvent = 2
-	defer func() { maxSSELinesPerEvent = orig }()
+	orig := MaxSSELinesPerEvent
+	MaxSSELinesPerEvent = 2
+	defer func() { MaxSSELinesPerEvent = orig }()
 
 	w := NewSSEEventDataJSONWriter(io.Discard, &dslmeta.Meta{}, nil, nil)
 	_, err := w.Write([]byte("line1\nline2\nline3\n"))
@@ -739,9 +739,9 @@ func TestSSEEventDataJSONWriter_TerminatesAfterFinishError(t *testing.T) {
 // error is recorded as the terminal state. It also asserts via downstream call count
 // that no Write reaches dst after the error.
 func TestSSEEventDataJSONWriter_TerminatesAfterFinishProcessLineError(t *testing.T) {
-	orig := maxSSELinesPerEvent
-	maxSSELinesPerEvent = 1
-	defer func() { maxSSELinesPerEvent = orig }()
+	orig := MaxSSELinesPerEvent
+	MaxSSELinesPerEvent = 1
+	defer func() { MaxSSELinesPerEvent = orig }()
 
 	var cw countingWriter
 	w := NewSSEEventDataJSONWriter(&cw, &dslmeta.Meta{}, nil, nil)
@@ -779,9 +779,9 @@ func TestSSEEventDataJSONWriter_TerminatesAfterFinishProcessLineError(t *testing
 // processLine returns ErrSSETooManyLines (via addLine), all subsequent Write and
 // Finish calls return the same error without processing any input.
 func TestSSEEventDataJSONWriter_TerminatesAfterAddLineError(t *testing.T) {
-	orig := maxSSELinesPerEvent
-	maxSSELinesPerEvent = 2
-	defer func() { maxSSELinesPerEvent = orig }()
+	orig := MaxSSELinesPerEvent
+	MaxSSELinesPerEvent = 2
+	defer func() { MaxSSELinesPerEvent = orig }()
 
 	w := NewSSEEventDataJSONWriter(io.Discard, &dslmeta.Meta{}, nil, nil)
 	_, firstErr := w.Write([]byte("line1\nline2\nline3\n"))
@@ -817,9 +817,9 @@ func TestSSEEventDataJSONWriter_TerminatesAfterDownstreamWriteError(t *testing.T
 // TestReadBoundedLine_MultiFragmentLine verifies that readBoundedLine correctly
 // assembles a line that spans multiple bufio.Reader internal fragments (isPrefix=true).
 func TestReadBoundedLine_MultiFragmentLine(t *testing.T) {
-	orig := maxSSELineBytes
-	maxSSELineBytes = 100
-	defer func() { maxSSELineBytes = orig }()
+	orig := MaxSSELineBytes
+	MaxSSELineBytes = 100
+	defer func() { MaxSSELineBytes = orig }()
 
 	// 50-byte line followed by another line; small bufio buffer forces ≥3 fragments.
 	content := strings.Repeat("a", 50) + "\n" + "next\n"
@@ -834,9 +834,9 @@ func TestReadBoundedLine_MultiFragmentLine(t *testing.T) {
 // returns ErrSSELineTooLong before accumulating the full over-limit line in memory,
 // even when the line spans multiple bufio.Reader fragments.
 func TestReadBoundedLine_RejectsLongLineAcrossFragments(t *testing.T) {
-	orig := maxSSELineBytes
-	maxSSELineBytes = 10
-	defer func() { maxSSELineBytes = orig }()
+	orig := MaxSSELineBytes
+	MaxSSELineBytes = 10
+	defer func() { MaxSSELineBytes = orig }()
 
 	// 100-byte line split into 5-byte fragments via small bufio buffer.
 	content := strings.Repeat("x", 100) + "\n"
