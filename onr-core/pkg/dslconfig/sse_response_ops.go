@@ -26,14 +26,24 @@ var ErrSSEEventTooLarge = errors.New("sse: event exceeds maximum byte length")
 var ErrSSETooManyLines = errors.New("sse: event exceeds maximum line count")
 
 // MaxSSELineBytes is the maximum byte length of a single SSE line (without \n).
-// Declared as var so tests can override it without allocating large buffers.
 // Shared with relay/internal/transport as the per-line read budget.
+//
+// Declared as var rather than const so tests can lower the limit without
+// allocating multi-MiB input buffers. The alternative — extracting limits into
+// a parameter struct passed through every caller — is the right long-term
+// design but requires a larger refactor. Until then, treat this as immutable:
+// must not be modified after program initialization. These vars are read
+// concurrently by every active SSE stream goroutine without synchronization;
+// modifying them at runtime causes a data race. Test-only overrides must be
+// set before any goroutine that reads SSE begins.
 var MaxSSELineBytes = 1 * 1024 * 1024 // 1 MiB
 
 // MaxSSEEventBytes is the maximum total byte length of all lines in one SSE
 // event as tracked by sseEventBuf.addLine.
-// Declared as var so tests can override it without allocating large buffers.
 // Shared with relay/internal/transport as the total buffer budget.
+//
+// Declared as var rather than const for the same reason as MaxSSELineBytes.
+// Must not be modified after program initialization; see MaxSSELineBytes.
 var MaxSSEEventBytes = 4 * 1024 * 1024 // 4 MiB
 
 // MaxSSELinesPerEvent is the maximum number of non-empty lines in one SSE event.
@@ -41,8 +51,10 @@ var MaxSSEEventBytes = 4 * 1024 * 1024 // 4 MiB
 // byte counter: at the 4 MiB byte limit with 1-byte lines, without this cap,
 // addLine would allow ~4 million lines before firing, producing ~96 MiB of
 // slice-header overhead alone.
-// Declared as var so tests can override it without constructing large events.
 // Shared with relay/internal/transport as the per-event line count budget.
+//
+// Declared as var rather than const for the same reason as MaxSSELineBytes.
+// Must not be modified after program initialization; see MaxSSELineBytes.
 var MaxSSELinesPerEvent = 1000
 
 // sseEventBuf accumulates the lines of one SSE event between field lines and
@@ -229,6 +241,14 @@ func parseJSONObject(payload []byte) (map[string]any, bool) {
 // rules to each complete SSE event's data payload before forwarding to an inner writer.
 // It buffers incomplete lines across Write calls. Callers must invoke Finish after the
 // last Write to flush any trailing buffered state.
+//
+// The per-line and per-event size checks inside Write are write-side protection and
+// remain necessary even when the upstream reader enforces its own per-line limit (e.g.
+// readBoundedSSELine). The reader bound applies to what the transform reads from
+// upstream; this writer receives what the transform emits after protocol conversion,
+// which may differ in structure. Crucially, no reader-side check covers per-event
+// byte or line accumulation across multiple Write calls — that is exclusively guarded
+// by sseEventBuf.addLine inside this writer.
 //
 // Once Write or Finish returns a non-nil error the writer is permanently terminated: all
 // subsequent Write and Finish calls return the same error immediately without processing

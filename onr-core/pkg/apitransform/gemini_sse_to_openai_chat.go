@@ -37,9 +37,8 @@ func TransformGeminiSSEToOpenAIChatCompletionsSSE(r io.Reader, w io.Writer) erro
 	}
 
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			line = bytes.TrimRight(line, "\r\n")
+		line, err := readBoundedSSELine(br)
+		if err == nil || len(line) > 0 {
 			trim := bytes.TrimSpace(line)
 			if len(trim) == 0 {
 				if ferr := flush(); ferr != nil {
