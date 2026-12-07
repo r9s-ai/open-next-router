@@ -647,6 +647,29 @@ func TestSSEEventDataJSONWriter_Write_ReportsConsumedBytesOnError(t *testing.T) 
 	require.Equal(t, 3, n) // "ok\n" was consumed before the error
 }
 
+// TestTransformSSEEventDataJSON_CRLFByteBudget documents the cross-path CRLF /
+// LF byte-budget discrepancy. The transform strips \r before counting and does
+// not charge blank lines. At budget=10 with "data: ab\r\n\r\n":
+//
+//   - Transform: "data: ab\r" stripped to "data: ab" (8 bytes) + 1 = 9 ≤ 10 → accepted.
+//   - Relay: "data: ab\r\n" = 10; blank "\r\n" = 2; 10+2=12 > 10 → errSSEEventTooLarge.
+//
+// See TestSSEKeepAliveEventReader_CRLFByteBudget for the matching relay-side test.
+func TestTransformSSEEventDataJSON_CRLFByteBudget(t *testing.T) {
+	orig := MaxSSEEventBytes
+	MaxSSEEventBytes = 10
+	defer func() { MaxSSEEventBytes = orig }()
+
+	// CRLF line "data: ab\r\n": stripped to "data: ab" (8 bytes) + 1 = 9 ≤ 10 → accepted.
+	// Blank "\r\n": not charged. Event dispatched cleanly.
+	in := "data: ab\r\n\r\n"
+	ops := []JSONOp{{Op: "json_del", Path: "$.x"}}
+	err := TransformSSEEventDataJSON(bytes.NewBufferString(in), io.Discard, &dslmeta.Meta{}, nil, ops)
+	if err != nil {
+		t.Errorf("CRLF event at budget 10: transform want nil (8+1=9 ≤ 10, blank not charged), got %v", err)
+	}
+}
+
 // TestSSEEventDataJSONWriter_RejectsEventTooLarge verifies that Write returns
 // ErrSSEEventTooLarge when the event accumulation would exceed MaxSSEEventBytes.
 func TestSSEEventDataJSONWriter_RejectsEventTooLarge(t *testing.T) {

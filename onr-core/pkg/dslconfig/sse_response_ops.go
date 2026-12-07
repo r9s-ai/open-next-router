@@ -112,12 +112,14 @@ func (b *sseEventBuf) isEmpty() bool {
 // addLine appends line to the event buffer. It returns ErrSSEEventTooLarge if
 // the cumulative byte length of all lines in the current event would exceed
 // MaxSSEEventBytes, and ErrSSETooManyLines if the number of lines would exceed
-// MaxSSELinesPerEvent. line must be a complete SSE field line without a trailing \n.
+// MaxSSELinesPerEvent. line must be a complete SSE field line with the trailing
+// \n (and any \r) already stripped.
 //
-// The byte budget counts len(line)+1 per line to include the stripped line
-// terminator (\n), matching relay's readLoopEvents which counts raw lines with
-// their trailing \n. Both paths therefore apply the same effective budget
-// against MaxSSEEventBytes / sseMaxEventBytes.
+// The byte budget counts len(line)+1 per line to include the stripped \n
+// terminator. For LF-terminated lines this matches relay's readLoopEvents which
+// counts raw lines including \n. For CRLF-terminated lines relay charges 1 extra
+// byte (for \r) compared to this path, so near the per-event limit the two paths
+// may treat the same event differently; see TestTransformSSEEventDataJSON_CRLFByteBudget.
 func (b *sseEventBuf) addLine(line []byte) error {
 	if len(line) == 0 {
 		return nil
