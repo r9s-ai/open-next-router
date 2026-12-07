@@ -47,16 +47,20 @@ func TransformGeminiSSEToOpenAIChatCompletionsSSE(r io.Reader, w io.Writer) erro
 				if ferr := flush(); ferr != nil {
 					return ferr
 				}
-			} else if after, ok := bytes.CutPrefix(trim, sseDataPrefix); ok {
-				chunk := bytes.TrimSpace(after)
-				if len(dataLines) >= dslconfig.MaxSSELinesPerEvent {
-					return dslconfig.ErrSSETooManyLines
-				}
-				if dataBytes+len(chunk) > dslconfig.MaxSSEEventBytes {
+			} else {
+				// Count every non-empty field line toward the per-event byte budget,
+				// matching sseEventBuf.addLine which counts all raw lines.
+				if dataBytes+len(trim) > dslconfig.MaxSSEEventBytes {
 					return dslconfig.ErrSSEEventTooLarge
 				}
-				dataLines = append(dataLines, chunk)
-				dataBytes += len(chunk)
+				dataBytes += len(trim)
+				if after, ok := bytes.CutPrefix(trim, sseDataPrefix); ok {
+					chunk := bytes.TrimSpace(after)
+					if len(dataLines) >= dslconfig.MaxSSELinesPerEvent {
+						return dslconfig.ErrSSETooManyLines
+					}
+					dataLines = append(dataLines, chunk)
+				}
 			}
 		}
 		if err != nil {

@@ -86,20 +86,21 @@ func (p *sseEventParser) FeedLine(line []byte) (*sseEvent, bool, error) {
 		ev, ok := p.Flush()
 		return ev, ok, nil
 	}
+	// Count every non-empty field line toward the per-event byte budget, matching
+	// sseEventBuf.addLine which counts all raw lines (event:, data:, comments, etc.).
+	if p.curBytes+len(trim) > dslconfig.MaxSSEEventBytes {
+		return nil, false, dslconfig.ErrSSEEventTooLarge
+	}
+	p.curBytes += len(trim)
 	if after, ok := bytes.CutPrefix(trim, sseEventPrefix); ok {
 		p.curEvent = string(bytes.TrimSpace(after))
 		return nil, false, nil
 	}
 	if after, ok := bytes.CutPrefix(trim, sseDataPrefix); ok {
-		chunk := bytes.TrimSpace(after)
 		if len(p.curData) >= dslconfig.MaxSSELinesPerEvent {
 			return nil, false, dslconfig.ErrSSETooManyLines
 		}
-		if p.curBytes+len(chunk) > dslconfig.MaxSSEEventBytes {
-			return nil, false, dslconfig.ErrSSEEventTooLarge
-		}
-		p.curData = append(p.curData, chunk)
-		p.curBytes += len(chunk)
+		p.curData = append(p.curData, bytes.TrimSpace(after))
 		return nil, false, nil
 	}
 	return nil, false, nil
