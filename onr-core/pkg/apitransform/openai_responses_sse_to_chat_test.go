@@ -2,8 +2,11 @@ package apitransform
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 )
 
 func TestTransformOpenAIResponsesSSEToChatCompletionsSSE_Basic(t *testing.T) {
@@ -206,6 +209,142 @@ func TestSSEEventParser_FeedLine_NoSpaceAfterColon(t *testing.T) {
 	}
 	if ev.Event != "response.output_text.delta" {
 		t.Fatalf("event name=%q want \"response.output_text.delta\"", ev.Event)
+	}
+}
+
+// TestSSEEventParser_FeedLine_NonDataLineCountedInBudget verifies that non-data: field
+// lines (e.g. event:) are counted toward the per-event byte budget so that the limit
+// cannot be bypassed by using many event: or comment lines instead of data: lines.
+func TestSSEEventParser_FeedLine_NonDataLineCountedInBudget(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 20
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	p := &sseEventParser{}
+	// "event: foo" = 10 raw bytes; fits.
+	if _, _, err := p.FeedLine([]byte("event: foo")); err != nil {
+		t.Fatalf("unexpected error on event: line: %v", err)
+	}
+	// "event: barbazqux" = 17 raw bytes; 10+17=27 exceeds 20.
+	_, _, err := p.FeedLine([]byte("event: barbazqux"))
+	if !errors.Is(err, dslconfig.ErrSSEEventTooLarge) {
+		t.Fatalf("expected ErrSSEEventTooLarge from non-data: line, got: %v", err)
+	}
+}
+
+// TestSSEEventParser_FeedLine_TooManyLines verifies that FeedLine returns
+// ErrSSETooManyLines when the data: line count within one event exceeds the limit.
+func TestSSEEventParser_FeedLine_TooManyLines(t *testing.T) {
+	orig := dslconfig.MaxSSELinesPerEvent
+	dslconfig.MaxSSELinesPerEvent = 2
+	defer func() { dslconfig.MaxSSELinesPerEvent = orig }()
+
+	p := &sseEventParser{}
+	for i := 0; i < 2; i++ {
+		if _, _, err := p.FeedLine([]byte("data: x")); err != nil {
+			t.Fatalf("unexpected error on line %d: %v", i+1, err)
+		}
+	}
+	_, _, err := p.FeedLine([]byte("data: x"))
+	if !errors.Is(err, dslconfig.ErrSSETooManyLines) {
+		t.Fatalf("expected ErrSSETooManyLines, got: %v", err)
+	}
+}
+
+// TestSSEEventParser_FeedLine_EventTooLarge verifies that FeedLine returns
+// ErrSSEEventTooLarge when the cumulative raw-line bytes within one event exceed the limit.
+// The budget counts all non-empty field lines (event:, data:, comments) — not just
+// the data: payload — matching sseEventBuf.addLine in the keepalive>0 path.
+func TestSSEEventParser_FeedLine_EventTooLarge(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 20
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	p := &sseEventParser{}
+	// "data: 123456789" = 15 raw bytes; fits within the 20-byte limit.
+	if _, _, err := p.FeedLine([]byte("data: 123456789")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// "data: 123456" = 12 raw bytes; 15+12=27 exceeds MaxSSEEventBytes=20.
+	_, _, err := p.FeedLine([]byte("data: 123456"))
+	if !errors.Is(err, dslconfig.ErrSSEEventTooLarge) {
+		t.Fatalf("expected ErrSSEEventTooLarge, got: %v", err)
+	}
+}
+
+// TestSSEEventParser_FeedLine_BytesResetAfterFlush verifies that the per-event byte
+// counter is reset after a flush so subsequent events are measured independently.
+func TestSSEEventParser_FeedLine_BytesResetAfterFlush(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 20
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	p := &sseEventParser{}
+	// "data: 123456789" = 15 raw bytes; fits within 20.
+	if _, _, err := p.FeedLine([]byte("data: 123456789")); err != nil {
+		t.Fatalf("unexpected error in first event: %v", err)
+	}
+	// Empty line flushes the first event and resets the counter.
+	if _, _, err := p.FeedLine([]byte("")); err != nil {
+		t.Fatalf("unexpected flush error: %v", err)
+	}
+	// Same 15-byte line in the second event must not fail (counter was reset).
+	if _, _, err := p.FeedLine([]byte("data: 123456789")); err != nil {
+		t.Fatalf("unexpected error in second event (counter should have reset): %v", err)
+	}
+}
+
+// TestSSEEventParser_FeedLine_BytesResetAfterDataFreeFlush verifies that the per-event
+// byte counter is reset even when a flush produces no event (curData empty). Without
+// the fix, bytes from an event:-only line would leak into the next event's budget and
+// could cause a spurious ErrSSEEventTooLarge on the following legitimate event.
+func TestSSEEventParser_FeedLine_BytesResetAfterDataFreeFlush(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 25
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	p := &sseEventParser{}
+	// "event: hello" = 13 bytes; feeds an event:-only event (no data:).
+	if _, _, err := p.FeedLine([]byte("event: hello")); err != nil {
+		t.Fatalf("unexpected error on event: line: %v", err)
+	}
+	// Blank line flushes with curData empty; must reset curBytes to 0.
+	if _, _, err := p.FeedLine([]byte("")); err != nil {
+		t.Fatalf("unexpected flush error: %v", err)
+	}
+	// "data: 123456789" = 15 bytes; fits within 25 on its own.
+	// With the bug, 13 (leaked) + 15 = 28 > 25 would trigger ErrSSEEventTooLarge.
+	if _, _, err := p.FeedLine([]byte("data: 123456789")); err != nil {
+		t.Fatalf("second event rejected after data-free flush (bytes not reset): %v", err)
+	}
+}
+
+// TestSSEEventParser_FeedLine_BytesResetAfterMultipleDataFreeFlushes verifies that the
+// per-event byte counter is reset on every data-free flush, not just the first. Without
+// the fix, bytes from N consecutive event:-only events accumulate across boundaries and
+// can cause a spurious ErrSSEEventTooLarge on the first line of a later event or on the
+// subsequent data: event.
+func TestSSEEventParser_FeedLine_BytesResetAfterMultipleDataFreeFlushes(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 40
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	p := &sseEventParser{}
+	// 3 consecutive events each containing one comment line (": ev12345" = 9 bytes).
+	// Without the fix, 3×9=27 leaked bytes cause the data: line of the 4th event
+	// (14 bytes) to exceed the 40-byte budget (27+14=41).
+	for i := 0; i < 3; i++ {
+		if _, _, err := p.FeedLine([]byte(": ev12345")); err != nil {
+			t.Fatalf("event %d comment line rejected: %v", i+1, err)
+		}
+		if _, _, err := p.FeedLine([]byte("")); err != nil {
+			t.Fatalf("event %d flush rejected: %v", i+1, err)
+		}
+	}
+	// "data: short_12" = 14 bytes; fits within 40 on its own but not if
+	// 27 bytes leaked from the three preceding data-free events.
+	if _, _, err := p.FeedLine([]byte("data: short_12")); err != nil {
+		t.Fatalf("data line rejected after 3 data-free flushes (bytes not reset): %v", err)
 	}
 }
 

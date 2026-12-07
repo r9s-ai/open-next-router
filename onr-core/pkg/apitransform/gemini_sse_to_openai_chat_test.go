@@ -2,8 +2,11 @@ package apitransform
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 )
 
 func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_Basic(t *testing.T) {
@@ -31,6 +34,39 @@ func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_Basic(t *testing.T) {
 // "data: [DONE]" line in the Gemini input (matched via sseDonePayload) is skipped and
 // not parsed as JSON — the transformer still emits exactly one "data: [DONE]" terminator
 // of its own at the end, and no chunk contains "[DONE]" as its JSON body.
+// TestTransformGeminiSSEToOpenAIChatCompletionsSSE_TooManyLinesPerEvent verifies that
+// the Gemini transform returns ErrSSETooManyLines when a single event carries more data:
+// lines than MaxSSELinesPerEvent.
+func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_TooManyLinesPerEvent(t *testing.T) {
+	orig := dslconfig.MaxSSELinesPerEvent
+	dslconfig.MaxSSELinesPerEvent = 1
+	defer func() { dslconfig.MaxSSELinesPerEvent = orig }()
+
+	// Two data: lines in one event exceeds the limit of 1.
+	in := "data: x\ndata: y\n\n"
+	var out bytes.Buffer
+	err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out)
+	if !errors.Is(err, dslconfig.ErrSSETooManyLines) {
+		t.Fatalf("expected ErrSSETooManyLines, got: %v", err)
+	}
+}
+
+// TestTransformGeminiSSEToOpenAIChatCompletionsSSE_EventTooLarge verifies that the Gemini
+// transform returns ErrSSEEventTooLarge when a data: payload exceeds MaxSSEEventBytes.
+func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_EventTooLarge(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 5
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	// 6-byte payload exceeds the 5-byte limit.
+	in := "data: hello!\n\n"
+	var out bytes.Buffer
+	err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out)
+	if !errors.Is(err, dslconfig.ErrSSEEventTooLarge) {
+		t.Fatalf("expected ErrSSEEventTooLarge, got: %v", err)
+	}
+}
+
 func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_IgnoresDONEPayload(t *testing.T) {
 	in := "" +
 		"data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hi\"}]},\"finishReason\":\"STOP\"}]}\n\n" +
@@ -57,5 +93,31 @@ func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_IgnoresDONEPayload(t *test
 		if strings.Contains(line, "[DONE]") {
 			t.Fatalf("input [DONE] leaked into non-terminal output line: %q", line)
 		}
+	}
+}
+
+// TestTransformGeminiSSEToOpenAIChatCompletionsSSE_DataFreeEventsBudgetNotAccumulated
+// verifies that per-event byte budgets do not accumulate across consecutive data-free events
+// (events whose only lines are SSE comments). Without the fix, N×9 bytes leaked from N
+// comment-only events cause the payload data: line to exceed the per-event budget.
+func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_DataFreeEventsBudgetNotAccumulated(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 100
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	// 3 comment-only events (9 bytes each = 27 accumulated without fix), then a
+	// 85-byte data: line. Bug: 27+85=112 > 100. Fix: 0+85=85 ≤ 100.
+	in := "" +
+		": ev12345\n\n" +
+		": ev12345\n\n" +
+		": ev12345\n\n" +
+		"data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hi\"}]}}]}\n\n"
+	var out bytes.Buffer
+	if err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out); err != nil {
+		t.Fatalf("unexpected error (byte budget may have accumulated across data-free events): %v", err)
+	}
+	s := out.String()
+	if !strings.Contains(s, `"content":"Hi"`) {
+		t.Fatalf("expected OpenAI chunk with content \"Hi\", got: %s", s)
 	}
 }
