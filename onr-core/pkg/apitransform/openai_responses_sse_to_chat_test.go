@@ -2,8 +2,11 @@ package apitransform
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 )
 
 func TestTransformOpenAIResponsesSSEToChatCompletionsSSE_Basic(t *testing.T) {
@@ -206,6 +209,65 @@ func TestSSEEventParser_FeedLine_NoSpaceAfterColon(t *testing.T) {
 	}
 	if ev.Event != "response.output_text.delta" {
 		t.Fatalf("event name=%q want \"response.output_text.delta\"", ev.Event)
+	}
+}
+
+// TestSSEEventParser_FeedLine_TooManyLines verifies that FeedLine returns
+// ErrSSETooManyLines when the data: line count within one event exceeds the limit.
+func TestSSEEventParser_FeedLine_TooManyLines(t *testing.T) {
+	orig := dslconfig.MaxSSELinesPerEvent
+	dslconfig.MaxSSELinesPerEvent = 2
+	defer func() { dslconfig.MaxSSELinesPerEvent = orig }()
+
+	p := &sseEventParser{}
+	for i := 0; i < 2; i++ {
+		if _, _, err := p.FeedLine([]byte("data: x")); err != nil {
+			t.Fatalf("unexpected error on line %d: %v", i+1, err)
+		}
+	}
+	_, _, err := p.FeedLine([]byte("data: x"))
+	if !errors.Is(err, dslconfig.ErrSSETooManyLines) {
+		t.Fatalf("expected ErrSSETooManyLines, got: %v", err)
+	}
+}
+
+// TestSSEEventParser_FeedLine_EventTooLarge verifies that FeedLine returns
+// ErrSSEEventTooLarge when the cumulative data bytes within one event exceed the limit.
+func TestSSEEventParser_FeedLine_EventTooLarge(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 10
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	p := &sseEventParser{}
+	// 8-byte payload fits within the 10-byte limit.
+	if _, _, err := p.FeedLine([]byte("data: 12345678")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Additional 3 bytes would bring the total to 11, exceeding MaxSSEEventBytes=10.
+	_, _, err := p.FeedLine([]byte("data: 123"))
+	if !errors.Is(err, dslconfig.ErrSSEEventTooLarge) {
+		t.Fatalf("expected ErrSSEEventTooLarge, got: %v", err)
+	}
+}
+
+// TestSSEEventParser_FeedLine_BytesResetAfterFlush verifies that the per-event byte
+// counter is reset after a flush so subsequent events are measured independently.
+func TestSSEEventParser_FeedLine_BytesResetAfterFlush(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 10
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	p := &sseEventParser{}
+	if _, _, err := p.FeedLine([]byte("data: 12345678")); err != nil {
+		t.Fatalf("unexpected error in first event: %v", err)
+	}
+	// Empty line flushes the first event and resets the counter.
+	if _, _, err := p.FeedLine([]byte("")); err != nil {
+		t.Fatalf("unexpected flush error: %v", err)
+	}
+	// Same 8-byte payload in the second event must not fail.
+	if _, _, err := p.FeedLine([]byte("data: 12345678")); err != nil {
+		t.Fatalf("unexpected error in second event (counter should have reset): %v", err)
 	}
 }
 

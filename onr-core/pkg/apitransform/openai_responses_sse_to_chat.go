@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/jsonutil"
 )
 
@@ -76,6 +77,7 @@ type sseEvent struct {
 type sseEventParser struct {
 	curEvent string
 	curData  [][]byte
+	curBytes int
 }
 
 func (p *sseEventParser) FeedLine(line []byte) (*sseEvent, bool, error) {
@@ -89,7 +91,15 @@ func (p *sseEventParser) FeedLine(line []byte) (*sseEvent, bool, error) {
 		return nil, false, nil
 	}
 	if after, ok := bytes.CutPrefix(trim, sseDataPrefix); ok {
-		p.curData = append(p.curData, bytes.TrimSpace(after))
+		chunk := bytes.TrimSpace(after)
+		if len(p.curData) >= dslconfig.MaxSSELinesPerEvent {
+			return nil, false, dslconfig.ErrSSETooManyLines
+		}
+		if p.curBytes+len(chunk) > dslconfig.MaxSSEEventBytes {
+			return nil, false, dslconfig.ErrSSEEventTooLarge
+		}
+		p.curData = append(p.curData, chunk)
+		p.curBytes += len(chunk)
 		return nil, false, nil
 	}
 	return nil, false, nil
@@ -104,6 +114,7 @@ func (p *sseEventParser) Flush() (*sseEvent, bool) {
 	ev := strings.TrimSpace(p.curEvent)
 	p.curData = p.curData[:0]
 	p.curEvent = ""
+	p.curBytes = 0
 
 	if len(payload) == 0 || bytes.Equal(payload, sseDonePayload) {
 		return nil, false

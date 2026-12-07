@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 )
 
 // TransformOpenAIChatCompletionsSSEToClaudeMessagesSSE converts OpenAI chat SSE chunks into Claude-style SSE events.
@@ -46,12 +48,14 @@ type ssePayloadMapper func(payload []byte) ([][]byte, error)
 func transformOpenAIChatSSE(r io.Reader, mapper ssePayloadMapper, w io.Writer) error {
 	br := bufio.NewReader(r)
 	var dataLines [][]byte
+	var dataBytes int
 	flush := func() error {
 		if len(dataLines) == 0 {
 			return nil
 		}
 		payload := bytes.TrimSpace(bytes.Join(dataLines, []byte{'\n'}))
 		dataLines = dataLines[:0]
+		dataBytes = 0
 		if len(payload) == 0 || bytes.Equal(payload, sseDonePayload) {
 			return nil
 		}
@@ -86,7 +90,15 @@ func transformOpenAIChatSSE(r io.Reader, mapper ssePayloadMapper, w io.Writer) e
 					return ferr
 				}
 			} else if after, ok := bytes.CutPrefix(trim, sseDataPrefix); ok {
-				dataLines = append(dataLines, bytes.TrimSpace(after))
+				chunk := bytes.TrimSpace(after)
+				if len(dataLines) >= dslconfig.MaxSSELinesPerEvent {
+					return dslconfig.ErrSSETooManyLines
+				}
+				if dataBytes+len(chunk) > dslconfig.MaxSSEEventBytes {
+					return dslconfig.ErrSSEEventTooLarge
+				}
+				dataLines = append(dataLines, chunk)
+				dataBytes += len(chunk)
 			}
 		}
 		if err != nil {

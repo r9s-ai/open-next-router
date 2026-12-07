@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/apitypes"
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 )
 
 // TransformGeminiSSEToOpenAIChatCompletionsSSE converts Gemini SSE responses into
@@ -24,12 +25,14 @@ func TransformGeminiSSEToOpenAIChatCompletionsSSE(r io.Reader, w io.Writer) erro
 
 	br := bufio.NewReader(r)
 	var dataLines [][]byte
+	var dataBytes int
 	flush := func() error {
 		if len(dataLines) == 0 {
 			return nil
 		}
 		payload := bytes.TrimSpace(bytes.Join(dataLines, []byte{'\n'}))
 		dataLines = dataLines[:0]
+		dataBytes = 0
 		if len(payload) == 0 || bytes.Equal(payload, sseDonePayload) {
 			return nil
 		}
@@ -45,7 +48,15 @@ func TransformGeminiSSEToOpenAIChatCompletionsSSE(r io.Reader, w io.Writer) erro
 					return ferr
 				}
 			} else if after, ok := bytes.CutPrefix(trim, sseDataPrefix); ok {
-				dataLines = append(dataLines, bytes.TrimSpace(after))
+				chunk := bytes.TrimSpace(after)
+				if len(dataLines) >= dslconfig.MaxSSELinesPerEvent {
+					return dslconfig.ErrSSETooManyLines
+				}
+				if dataBytes+len(chunk) > dslconfig.MaxSSEEventBytes {
+					return dslconfig.ErrSSEEventTooLarge
+				}
+				dataLines = append(dataLines, chunk)
+				dataBytes += len(chunk)
 			}
 		}
 		if err != nil {

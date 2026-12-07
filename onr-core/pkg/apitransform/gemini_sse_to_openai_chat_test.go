@@ -2,8 +2,11 @@ package apitransform
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 )
 
 func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_Basic(t *testing.T) {
@@ -31,6 +34,39 @@ func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_Basic(t *testing.T) {
 // "data: [DONE]" line in the Gemini input (matched via sseDonePayload) is skipped and
 // not parsed as JSON — the transformer still emits exactly one "data: [DONE]" terminator
 // of its own at the end, and no chunk contains "[DONE]" as its JSON body.
+// TestTransformGeminiSSEToOpenAIChatCompletionsSSE_TooManyLinesPerEvent verifies that
+// the Gemini transform returns ErrSSETooManyLines when a single event carries more data:
+// lines than MaxSSELinesPerEvent.
+func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_TooManyLinesPerEvent(t *testing.T) {
+	orig := dslconfig.MaxSSELinesPerEvent
+	dslconfig.MaxSSELinesPerEvent = 1
+	defer func() { dslconfig.MaxSSELinesPerEvent = orig }()
+
+	// Two data: lines in one event exceeds the limit of 1.
+	in := "data: x\ndata: y\n\n"
+	var out bytes.Buffer
+	err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out)
+	if !errors.Is(err, dslconfig.ErrSSETooManyLines) {
+		t.Fatalf("expected ErrSSETooManyLines, got: %v", err)
+	}
+}
+
+// TestTransformGeminiSSEToOpenAIChatCompletionsSSE_EventTooLarge verifies that the Gemini
+// transform returns ErrSSEEventTooLarge when a data: payload exceeds MaxSSEEventBytes.
+func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_EventTooLarge(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 5
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	// 6-byte payload exceeds the 5-byte limit.
+	in := "data: hello!\n\n"
+	var out bytes.Buffer
+	err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out)
+	if !errors.Is(err, dslconfig.ErrSSEEventTooLarge) {
+		t.Fatalf("expected ErrSSEEventTooLarge, got: %v", err)
+	}
+}
+
 func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_IgnoresDONEPayload(t *testing.T) {
 	in := "" +
 		"data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hi\"}]},\"finishReason\":\"STOP\"}]}\n\n" +

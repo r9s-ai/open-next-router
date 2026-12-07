@@ -2,8 +2,11 @@ package apitransform
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 )
 
 func TestTransformOpenAIChatCompletionsSSEToGeminiSSE(t *testing.T) {
@@ -51,6 +54,40 @@ func TestTransformOpenAIChatCompletionsSSEToGeminiSSE_OutputSSEFormat(t *testing
 		if !strings.HasPrefix(chunk, "data: ") {
 			t.Fatalf("chunk missing \"data: \" prefix: %q", chunk)
 		}
+	}
+}
+
+// TestTransformOpenAIChatCompletionsSSEToClaudeMessagesSSE_TooManyLinesPerEvent verifies that
+// transformOpenAIChatSSE returns ErrSSETooManyLines when a single event carries more data: lines
+// than MaxSSELinesPerEvent.
+func TestTransformOpenAIChatCompletionsSSEToClaudeMessagesSSE_TooManyLinesPerEvent(t *testing.T) {
+	orig := dslconfig.MaxSSELinesPerEvent
+	dslconfig.MaxSSELinesPerEvent = 1
+	defer func() { dslconfig.MaxSSELinesPerEvent = orig }()
+
+	// Two data: lines in one event exceeds the limit of 1.
+	in := "data: x\ndata: y\n\n"
+	var out bytes.Buffer
+	err := TransformOpenAIChatCompletionsSSEToClaudeMessagesSSE(bytes.NewBufferString(in), &out)
+	if !errors.Is(err, dslconfig.ErrSSETooManyLines) {
+		t.Fatalf("expected ErrSSETooManyLines, got: %v", err)
+	}
+}
+
+// TestTransformOpenAIChatCompletionsSSEToClaudeMessagesSSE_EventTooLarge verifies that
+// transformOpenAIChatSSE returns ErrSSEEventTooLarge when a data: payload exceeds
+// MaxSSEEventBytes.
+func TestTransformOpenAIChatCompletionsSSEToClaudeMessagesSSE_EventTooLarge(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 5
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	// 6-byte payload exceeds the 5-byte limit.
+	in := "data: hello!\n\n"
+	var out bytes.Buffer
+	err := TransformOpenAIChatCompletionsSSEToClaudeMessagesSSE(bytes.NewBufferString(in), &out)
+	if !errors.Is(err, dslconfig.ErrSSEEventTooLarge) {
+		t.Fatalf("expected ErrSSEEventTooLarge, got: %v", err)
 	}
 }
 
