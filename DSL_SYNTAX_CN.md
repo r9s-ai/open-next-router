@@ -946,8 +946,8 @@ finish_reason_mode "anthropic_messages_stream" {
 | 参数 | 说明 |
 | --- | --- |
 | path（位置参数） | JSONPath，从响应 JSON 中提取 finish_reason 字符串，必须以 `$.` 开头 |
-| `event="name"` | SSE event 名过滤（大小写不敏感）。未设置时匹配任意事件（含非 SSE 的空 event）。**不支持 `\|` 多值**，每个事件变体须单独写一条规则 |
-| `event_optional=true` | 须与 `event=` 同时出现。当运行时没有 event 上下文时（非 SSE 的 JSON 响应，event 为空字符串），退化为普通匹配，使同一 mode 兼容 SSE 和非 SSE 路径 |
+| `event="name"` | SSE event 名过滤（大小写不敏感）。未设置时匹配所有事件（含非 SSE 的空 event 和任意具名 event）。**不支持 `\|` 多值**，每个事件变体须单独写一条规则 |
+| `event_optional=true` | 须与 `event=` 同时出现。当 event 上下文为空时（非 SSE 的 JSON 响应，event 为空字符串），**仅允许该规则额外触发**——其余具名 event 仍按 `event=` 过滤，不会全部放行。与未设置 `event=` 不同：未设置时对任意具名 event 也匹配；`event_optional=true` 只对空 event 豁免，其他不匹配的具名 event 仍被跳过 |
 | `fallback=true` | 在**同一事件**的 JSON payload 内降低优先级：先按顺序尝试所有 non-fallback 规则，全部返回空才按顺序尝试 fallback 规则。跨事件行为由上层控制——一旦某个事件已提取到非空值，后续事件不再处理 |
 
 **详细执行逻辑：**
@@ -960,7 +960,7 @@ finish_reason_mode "anthropic_messages_stream" {
 2. 优先级：在当前事件的 JSON payload 中，所有 non-fallback 规则按声明顺序依次尝试，取第一个非空值立即返回；若全部为空，再按顺序尝试 fallback 规则
 3. 跨事件去重：一旦某次 `data:` 成功提取到非空值，后续所有 `data:` 行不再处理
 
-非 SSE 的 JSON 响应（`event` 为空字符串）走同一套规则，仅 `event_optional=true` 的规则参与评估。
+非 SSE 的 JSON 响应（`event` 为空字符串）走同一套规则：未设置 `event=` 的规则始终匹配；设置了 `event=` 且带 `event_optional=true` 的规则也会匹配；设置了 `event=` 但未带 `event_optional=true` 的规则不匹配。
 
 提取结果写入 gin 请求上下文，key 为 `"finish_reason"`（`c.GetString("finish_reason")`），供日志、计费上报等下游环节读取。
 
