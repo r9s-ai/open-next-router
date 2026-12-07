@@ -113,6 +113,11 @@ func (b *sseEventBuf) isEmpty() bool {
 // the cumulative byte length of all lines in the current event would exceed
 // MaxSSEEventBytes, and ErrSSETooManyLines if the number of lines would exceed
 // MaxSSELinesPerEvent. line must be a complete SSE field line without a trailing \n.
+//
+// The byte budget counts len(line)+1 per line to include the stripped line
+// terminator (\n), matching relay's readLoopEvents which counts raw lines with
+// their trailing \n. Both paths therefore apply the same effective budget
+// against MaxSSEEventBytes / sseMaxEventBytes.
 func (b *sseEventBuf) addLine(line []byte) error {
 	if len(line) == 0 {
 		return nil
@@ -120,10 +125,10 @@ func (b *sseEventBuf) addLine(line []byte) error {
 	if len(b.rawLines) >= MaxSSELinesPerEvent {
 		return ErrSSETooManyLines
 	}
-	if b.totalBytes+len(line) > MaxSSEEventBytes {
+	if b.totalBytes+len(line)+1 > MaxSSEEventBytes {
 		return ErrSSEEventTooLarge
 	}
-	b.totalBytes += len(line)
+	b.totalBytes += len(line) + 1
 	b.rawLines = append(b.rawLines, append([]byte(nil), line...))
 	if bytes.HasPrefix(line, []byte("data:")) {
 		rest := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))

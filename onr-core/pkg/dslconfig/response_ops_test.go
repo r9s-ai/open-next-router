@@ -611,7 +611,7 @@ func TestTransformSSEEventDataJSON_RejectsEventTooLarge(t *testing.T) {
 	MaxSSEEventBytes = 20
 	defer func() { MaxSSEEventBytes = orig }()
 
-	// Two lines totalling 22 bytes (> 20) within the same event
+	// Two lines totalling 24 bytes (12+1 and 10+1, each counting the stripped \n) > 20
 	in := strings.Repeat("a", 12) + "\n" + strings.Repeat("b", 10) + "\n\n"
 	ops := []JSONOp{{Op: "json_del", Path: "$.x"}}
 	err := TransformSSEEventDataJSON(bytes.NewBufferString(in), io.Discard, &dslmeta.Meta{}, nil, ops)
@@ -655,10 +655,10 @@ func TestSSEEventDataJSONWriter_RejectsEventTooLarge(t *testing.T) {
 	defer func() { MaxSSEEventBytes = orig }()
 
 	w := NewSSEEventDataJSONWriter(io.Discard, &dslmeta.Meta{}, nil, nil)
-	// First line: 12 bytes, fits
+	// First line: 12 content bytes (+1 for \n = 13 total), fits
 	_, err := w.Write([]byte(strings.Repeat("a", 12) + "\n"))
 	require.NoError(t, err)
-	// Second line: 10 bytes, total 22 > 20 — triggers event-level limit
+	// Second line: 10 content bytes (+1 for \n = 11 total), 13+11=24 > 20 — triggers event-level limit
 	_, err = w.Write([]byte(strings.Repeat("b", 10) + "\n"))
 	require.ErrorIs(t, err, ErrSSEEventTooLarge)
 }
