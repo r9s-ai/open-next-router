@@ -109,6 +109,7 @@ func (p *sseEventParser) FeedLine(line []byte) (*sseEvent, bool, error) {
 func (p *sseEventParser) Flush() (*sseEvent, bool) {
 	if len(p.curData) == 0 {
 		p.curEvent = ""
+		p.curBytes = 0
 		return nil, false
 	}
 	payload := bytes.TrimSpace(bytes.Join(p.curData, []byte{'\n'}))

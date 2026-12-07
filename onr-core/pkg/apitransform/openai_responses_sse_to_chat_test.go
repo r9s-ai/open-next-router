@@ -294,6 +294,60 @@ func TestSSEEventParser_FeedLine_BytesResetAfterFlush(t *testing.T) {
 	}
 }
 
+// TestSSEEventParser_FeedLine_BytesResetAfterDataFreeFlush verifies that the per-event
+// byte counter is reset even when a flush produces no event (curData empty). Without
+// the fix, bytes from an event:-only line would leak into the next event's budget and
+// could cause a spurious ErrSSEEventTooLarge on the following legitimate event.
+func TestSSEEventParser_FeedLine_BytesResetAfterDataFreeFlush(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 25
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	p := &sseEventParser{}
+	// "event: hello" = 13 bytes; feeds an event:-only event (no data:).
+	if _, _, err := p.FeedLine([]byte("event: hello")); err != nil {
+		t.Fatalf("unexpected error on event: line: %v", err)
+	}
+	// Blank line flushes with curData empty; must reset curBytes to 0.
+	if _, _, err := p.FeedLine([]byte("")); err != nil {
+		t.Fatalf("unexpected flush error: %v", err)
+	}
+	// "data: 123456789" = 15 bytes; fits within 25 on its own.
+	// With the bug, 13 (leaked) + 15 = 28 > 25 would trigger ErrSSEEventTooLarge.
+	if _, _, err := p.FeedLine([]byte("data: 123456789")); err != nil {
+		t.Fatalf("second event rejected after data-free flush (bytes not reset): %v", err)
+	}
+}
+
+// TestSSEEventParser_FeedLine_BytesResetAfterMultipleDataFreeFlushes verifies that the
+// per-event byte counter is reset on every data-free flush, not just the first. Without
+// the fix, bytes from N consecutive event:-only events accumulate across boundaries and
+// can cause a spurious ErrSSEEventTooLarge on the first line of a later event or on the
+// subsequent data: event.
+func TestSSEEventParser_FeedLine_BytesResetAfterMultipleDataFreeFlushes(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 40
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	p := &sseEventParser{}
+	// 3 consecutive events each containing one comment line (": ev12345" = 9 bytes).
+	// Without the fix, 3×9=27 leaked bytes cause the data: line of the 4th event
+	// (14 bytes) to exceed the 40-byte budget (27+14=41).
+	for i := 0; i < 3; i++ {
+		if _, _, err := p.FeedLine([]byte(": ev12345")); err != nil {
+			t.Fatalf("event %d comment line rejected: %v", i+1, err)
+		}
+		if _, _, err := p.FeedLine([]byte("")); err != nil {
+			t.Fatalf("event %d flush rejected: %v", i+1, err)
+		}
+	}
+	// "data: short_12" = 14 bytes; fits within 40 on its own but not if
+	// 27 bytes leaked from the three preceding data-free events.
+	if _, _, err := p.FeedLine([]byte("data: short_12")); err != nil {
+		t.Fatalf("data line rejected after 3 data-free flushes (bytes not reset): %v", err)
+	}
+}
+
 // TestTransformOpenAIResponsesSSEToChatCompletionsSSE_WhitespaceEventLineFallsBackToType verifies
 // that when the SSE event: line contains only whitespace, the transformer falls back to
 // the "type" field in the JSON payload to determine the event name.

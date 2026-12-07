@@ -111,3 +111,27 @@ func TestTransformOpenAIChatCompletionsSSEToClaudeMessagesSSE_IgnoresUsageOnlyTe
 		t.Fatalf("unexpected output: %s", s)
 	}
 }
+
+// TestTransformOpenAIChatCompletionsSSEToClaudeMessagesSSE_DataFreeEventsBudgetNotAccumulated
+// verifies that per-event byte budgets do not accumulate across consecutive data-free events
+// (events whose only lines are SSE comments). Without the fix, N×9 bytes leaked from N
+// comment-only events cause the payload data: line to exceed the per-event budget.
+func TestTransformOpenAIChatCompletionsSSEToClaudeMessagesSSE_DataFreeEventsBudgetNotAccumulated(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 40
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	// 3 comment-only events (9 bytes each = 27 accumulated without fix), then a
+	// 21-byte data: line. Bug: 27+21=48 > 40. Fix: 0+21=21 ≤ 40.
+	in := "" +
+		": ev12345\n\n" +
+		": ev12345\n\n" +
+		": ev12345\n\n" +
+		"data: {\"choices\":[]}\n\n" +
+		"data: [DONE]\n\n"
+	var out bytes.Buffer
+	err := TransformOpenAIChatCompletionsSSEToClaudeMessagesSSE(bytes.NewBufferString(in), &out)
+	if errors.Is(err, dslconfig.ErrSSEEventTooLarge) {
+		t.Fatalf("byte budget accumulated across data-free events: %v", err)
+	}
+}

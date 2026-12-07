@@ -95,3 +95,26 @@ func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_IgnoresDONEPayload(t *test
 		}
 	}
 }
+
+// TestTransformGeminiSSEToOpenAIChatCompletionsSSE_DataFreeEventsBudgetNotAccumulated
+// verifies that per-event byte budgets do not accumulate across consecutive data-free events
+// (events whose only lines are SSE comments). Without the fix, N×9 bytes leaked from N
+// comment-only events cause the payload data: line to exceed the per-event budget.
+func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_DataFreeEventsBudgetNotAccumulated(t *testing.T) {
+	orig := dslconfig.MaxSSEEventBytes
+	dslconfig.MaxSSEEventBytes = 40
+	defer func() { dslconfig.MaxSSEEventBytes = orig }()
+
+	// 3 comment-only events (9 bytes each = 27 accumulated without fix), then a
+	// 23-byte data: line. Bug: 27+23=50 > 40. Fix: 0+23=23 ≤ 40.
+	in := "" +
+		": ev12345\n\n" +
+		": ev12345\n\n" +
+		": ev12345\n\n" +
+		"data: {\"candidates\":[]}\n\n"
+	var out bytes.Buffer
+	err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out)
+	if errors.Is(err, dslconfig.ErrSSEEventTooLarge) {
+		t.Fatalf("byte budget accumulated across data-free events: %v", err)
+	}
+}

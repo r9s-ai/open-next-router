@@ -51,6 +51,7 @@ func transformOpenAIChatSSE(r io.Reader, mapper ssePayloadMapper, w io.Writer) e
 	var dataBytes int
 	flush := func() error {
 		if len(dataLines) == 0 {
+			dataBytes = 0
 			return nil
 		}
 		payload := bytes.TrimSpace(bytes.Join(dataLines, []byte{'\n'}))
