@@ -116,10 +116,12 @@ func (b *sseEventBuf) isEmpty() bool {
 // \n (and any \r) already stripped.
 //
 // The byte budget counts len(line)+1 per line to include the stripped \n
-// terminator. For LF-terminated lines this matches relay's readLoopEvents which
-// counts raw lines including \n. For CRLF-terminated lines relay charges 1 extra
-// byte (for \r) compared to this path, so near the per-event limit the two paths
-// may treat the same event differently; see TestTransformSSEEventDataJSON_CRLFByteBudget.
+// terminator. Blank lines (len(line)==0) are skipped without charging.
+// This diverges from relay's readLoopEvents in two ways: (1) relay charges
+// 1-2 bytes for the blank terminator; this path charges 0. (2) for CRLF
+// content lines relay charges content+2; this path charges content+1 after
+// stripping \r. Near the per-event limit the two paths may treat the same
+// event differently; see TestTransformSSEEventDataJSON_CRLFByteBudget.
 func (b *sseEventBuf) addLine(line []byte) error {
 	if len(line) == 0 {
 		return nil
