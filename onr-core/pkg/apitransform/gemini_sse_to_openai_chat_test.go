@@ -102,19 +102,22 @@ func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_IgnoresDONEPayload(t *test
 // comment-only events cause the payload data: line to exceed the per-event budget.
 func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_DataFreeEventsBudgetNotAccumulated(t *testing.T) {
 	orig := dslconfig.MaxSSEEventBytes
-	dslconfig.MaxSSEEventBytes = 40
+	dslconfig.MaxSSEEventBytes = 100
 	defer func() { dslconfig.MaxSSEEventBytes = orig }()
 
 	// 3 comment-only events (9 bytes each = 27 accumulated without fix), then a
-	// 23-byte data: line. Bug: 27+23=50 > 40. Fix: 0+23=23 ≤ 40.
+	// 85-byte data: line. Bug: 27+85=112 > 100. Fix: 0+85=85 ≤ 100.
 	in := "" +
 		": ev12345\n\n" +
 		": ev12345\n\n" +
 		": ev12345\n\n" +
-		"data: {\"candidates\":[]}\n\n"
+		"data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hi\"}]}}]}\n\n"
 	var out bytes.Buffer
-	err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out)
-	if errors.Is(err, dslconfig.ErrSSEEventTooLarge) {
-		t.Fatalf("byte budget accumulated across data-free events: %v", err)
+	if err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out); err != nil {
+		t.Fatalf("unexpected error (byte budget may have accumulated across data-free events): %v", err)
+	}
+	s := out.String()
+	if !strings.Contains(s, `"content":"Hi"`) {
+		t.Fatalf("expected OpenAI chunk with content \"Hi\", got: %s", s)
 	}
 }
