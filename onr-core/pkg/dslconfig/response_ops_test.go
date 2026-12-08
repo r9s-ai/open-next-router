@@ -892,6 +892,9 @@ func (r *errAfterLineReader) Read(p []byte) (int, error) {
 
 // TestReadBoundedLine_BoundaryCases covers edge cases not reachable through
 // TransformSSEEventDataJSON (which uses a default 4096-byte bufio buffer).
+// Note: bufio minimum buffer size is 16 bytes, so NewReaderSize(r, n) for n < 16
+// silently uses 16; tests that need to force fragment boundaries must use bufSize=16
+// (or larger) with inputs longer than the buffer.
 func TestReadBoundedLine_BoundaryCases(t *testing.T) {
 	t.Run("exactly_at_limit_accepted", func(t *testing.T) {
 		orig := MaxSSELineBytes
@@ -950,17 +953,59 @@ func TestReadBoundedLine_BoundaryCases(t *testing.T) {
 		require.Equal(t, "data: hello", string(line)) // ReadLine strips \r\n
 	})
 
-	// CRLF split across a bufio buffer boundary: bufio.ReadLine ungets \r when
-	// it is the last byte of a full buffer, so the next ReadLine call sees \r\n
-	// together and strips both. The assembled result is the same as a non-split
-	// CRLF line.
+	// CRLF split across a bufio buffer boundary: 15 content bytes + '\r' fill the
+	// 16-byte buffer. ReadLine unreads '\r' and returns (15 bytes, isPrefix=true).
+	// The next call sees "\r\n" and strips both, returning "". Combined: 15 bytes.
 	t.Run("CRLF_split_across_buffer_boundary", func(t *testing.T) {
-		// bufSize=4: ReadLine fills "abc\r", ungets '\r', returns "abc"; then
-		// reads "\r\n" and strips it, returning "". Combined: "abc".
-		br := bufio.NewReaderSize(strings.NewReader("abc\r\n"), 4)
+		// bufSize=16 (minimum), 15 'a' bytes + "\r\n": '\r' fills byte 15 of the
+		// buffer, ReadLine unreads it, so the first fragment is 15*'a' (isPrefix=true);
+		// the second call reads "\r\n" and strips both, returning "".
+		content := strings.Repeat("a", 15) + "\r\n"
+		br := bufio.NewReaderSize(strings.NewReader(content), 16)
 		line, err := readBoundedLine(br)
 		require.NoError(t, err)
-		require.Equal(t, "abc", string(line))
+		require.Equal(t, strings.Repeat("a", 15), string(line))
+	})
+
+	// limit_exactly_at_fragment_boundary: total bytes equal limit across two fragments.
+	t.Run("limit_exactly_at_fragment_boundary", func(t *testing.T) {
+		orig := MaxSSELineBytes
+		MaxSSELineBytes = 20
+		defer func() { MaxSSELineBytes = orig }()
+		// 16-byte buffer, 20-byte content: first fragment 16 bytes (isPrefix=true),
+		// second fragment 4 bytes (isPrefix=false). 16+4=20 == limit → accepted.
+		content := strings.Repeat("a", 20) + "\n"
+		br := bufio.NewReaderSize(strings.NewReader(content), 16)
+		line, err := readBoundedLine(br)
+		require.NoError(t, err)
+		require.Equal(t, strings.Repeat("a", 20), string(line))
+	})
+
+	// limit_one_byte_over_at_fragment_boundary: first fragment fits, second pushes total over limit.
+	t.Run("limit_one_byte_over_at_fragment_boundary", func(t *testing.T) {
+		orig := MaxSSELineBytes
+		MaxSSELineBytes = 20
+		defer func() { MaxSSELineBytes = orig }()
+		// 16-byte buffer, 21-byte content: first fragment 16 bytes (≤20, OK);
+		// second fragment 5 bytes pushes 16+5=21 > 20 → ErrSSELineTooLong.
+		content := strings.Repeat("a", 21) + "\n"
+		br := bufio.NewReaderSize(strings.NewReader(content), 16)
+		_, err := readBoundedLine(br)
+		require.ErrorIs(t, err, ErrSSELineTooLong)
+	})
+
+	// EOF_across_fragment_boundary: unterminated line spanning two fragments.
+	// ReadLine defers EOF from the second fragment to the next call.
+	t.Run("EOF_across_fragment_boundary", func(t *testing.T) {
+		// 16-byte buffer, 20-byte input (no \n): first fragment 16 bytes (isPrefix=true),
+		// second fragment 4 bytes with deferred EOF. Second readBoundedLine call returns EOF.
+		content := strings.Repeat("a", 20) // no \n
+		br := bufio.NewReaderSize(strings.NewReader(content), 16)
+		line, err := readBoundedLine(br)
+		require.NoError(t, err) // ReadLine defers EOF from second fragment
+		require.Equal(t, strings.Repeat("a", 20), string(line))
+		_, err = readBoundedLine(br)
+		require.ErrorIs(t, err, io.EOF)
 	})
 
 	// ReadLine swallows the error on the call that returns data, deferring it
@@ -973,6 +1018,21 @@ func TestReadBoundedLine_BoundaryCases(t *testing.T) {
 		got, err := readBoundedLine(br)
 		require.NoError(t, err) // ReadLine defers the error to the next call
 		require.Equal(t, "partial", string(got))
+		_, err = readBoundedLine(br)
+		require.ErrorIs(t, err, readErr)
+	})
+
+	// read_error_across_fragment_boundary: error arrives after the first fragment.
+	// ReadLine defers it from the second fragment to the next call.
+	t.Run("read_error_across_fragment_boundary", func(t *testing.T) {
+		readErr := errors.New("network error")
+		// 16-byte buffer: first read delivers 16 bytes (nil), second delivers 4 bytes
+		// + readErr. ReadLine defers readErr; second readBoundedLine call returns it.
+		src := &errAfterLineReader{data: []byte(strings.Repeat("a", 20)), err: readErr}
+		br := bufio.NewReaderSize(src, 16)
+		line, err := readBoundedLine(br)
+		require.NoError(t, err) // ReadLine defers error from second fragment
+		require.Equal(t, strings.Repeat("a", 20), string(line))
 		_, err = readBoundedLine(br)
 		require.ErrorIs(t, err, readErr)
 	})
@@ -1041,11 +1101,11 @@ func BenchmarkReadBoundedLineFragments_Short(b *testing.B) {
 }
 
 // BenchmarkReadBoundedLine_MultiFragment measures the multi-fragment path:
-// a 319-byte content line split across a 32-byte bufio buffer, forcing 10
-// ReadLine calls with isPrefix=true and exercising append's amortised growth.
+// a 1 MiB content line through a 4096-byte bufio buffer, forcing ~256 ReadLine
+// calls with isPrefix=true and exercising append's amortised growth at scale.
 func BenchmarkReadBoundedLine_MultiFragment(b *testing.B) {
-	raw := []byte(strings.Repeat("x", 319) + "\n")
-	rd := bufio.NewReaderSize(bytes.NewReader(nil), 32)
+	raw := []byte(strings.Repeat("x", 1*1024*1024) + "\n") // ~256 × 4096-byte fragments
+	rd := bufio.NewReaderSize(bytes.NewReader(nil), 4096)
 	b.SetBytes(int64(len(raw) - 1))
 	b.ReportAllocs()
 	for b.Loop() {
@@ -1057,8 +1117,8 @@ func BenchmarkReadBoundedLine_MultiFragment(b *testing.B) {
 // BenchmarkReadBoundedLineFragments_MultiFragment is the same multi-fragment
 // workload against the collect-then-join alternative.
 func BenchmarkReadBoundedLineFragments_MultiFragment(b *testing.B) {
-	raw := []byte(strings.Repeat("x", 319) + "\n")
-	rd := bufio.NewReaderSize(bytes.NewReader(nil), 32)
+	raw := []byte(strings.Repeat("x", 1*1024*1024) + "\n")
+	rd := bufio.NewReaderSize(bytes.NewReader(nil), 4096)
 	b.SetBytes(int64(len(raw) - 1))
 	b.ReportAllocs()
 	for b.Loop() {

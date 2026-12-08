@@ -73,11 +73,11 @@ func BenchmarkReadBoundedSSELineFragments_Short(b *testing.B) {
 }
 
 // BenchmarkReadBoundedSSELine_MultiFragment measures the multi-fragment path:
-// a 319-byte content line split across a 32-byte bufio buffer, forcing 10
-// ReadLine calls with isPrefix=true and exercising append's amortised growth.
+// a 1 MiB content line through a 4096-byte bufio buffer, forcing ~256 ReadLine
+// calls with isPrefix=true and exercising append's amortised growth at scale.
 func BenchmarkReadBoundedSSELine_MultiFragment(b *testing.B) {
-	raw := []byte(strings.Repeat("x", 319) + "\n") // 10 × 32-byte fragments
-	rd := bufio.NewReaderSize(bytes.NewReader(nil), 32)
+	raw := []byte(strings.Repeat("x", 1*1024*1024) + "\n") // ~256 × 4096-byte fragments
+	rd := bufio.NewReaderSize(bytes.NewReader(nil), 4096)
 	b.SetBytes(int64(len(raw) - 1))
 	b.ReportAllocs()
 	for b.Loop() {
@@ -89,8 +89,8 @@ func BenchmarkReadBoundedSSELine_MultiFragment(b *testing.B) {
 // BenchmarkReadBoundedSSELineFragments_MultiFragment is the same multi-fragment
 // workload against the collect-then-join alternative.
 func BenchmarkReadBoundedSSELineFragments_MultiFragment(b *testing.B) {
-	raw := []byte(strings.Repeat("x", 319) + "\n")
-	rd := bufio.NewReaderSize(bytes.NewReader(nil), 32)
+	raw := []byte(strings.Repeat("x", 1*1024*1024) + "\n")
+	rd := bufio.NewReaderSize(bytes.NewReader(nil), 4096)
 	b.SetBytes(int64(len(raw) - 1))
 	b.ReportAllocs()
 	for b.Loop() {
