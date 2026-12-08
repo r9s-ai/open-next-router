@@ -384,19 +384,26 @@ func (w *SSEEventDataJSONWriter) Finish() error {
 // as that check fires, without reading further. At EOF with no pending bytes
 // it returns nil, io.EOF.
 func readBoundedLine(br *bufio.Reader) ([]byte, error) {
-	var line []byte
+	var fragments [][]byte
+	total := 0
 	for {
 		fragment, isPrefix, err := br.ReadLine()
-		if len(line)+len(fragment) > MaxSSELineBytes {
+		total += len(fragment)
+		if total > MaxSSELineBytes {
 			return nil, ErrSSELineTooLong
 		}
-		line = append(line, fragment...)
-		if !isPrefix {
-			return line, err
+		if isPrefix {
+			// ReadLine returns a view into the reader's internal buffer; the data
+			// stops being valid at the next read. Copy before continuing the loop.
+			cp := make([]byte, len(fragment))
+			copy(cp, fragment)
+			fragments = append(fragments, cp)
+			continue
 		}
-		if err != nil {
-			return line, err
+		if len(fragment) > 0 {
+			fragments = append(fragments, fragment) // safe: returned before next read
 		}
+		return bytes.Join(fragments, nil), err
 	}
 }
 
