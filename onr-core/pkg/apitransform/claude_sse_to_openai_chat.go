@@ -2,7 +2,6 @@ package apitransform
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,9 +24,8 @@ func TransformClaudeMessagesSSEToOpenAIChatCompletionsSSE(r io.Reader, w io.Writ
 
 	br := bufio.NewReader(r)
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			line = bytes.TrimRight(line, "\r\n")
+		line, err := readBoundedSSELine(br)
+		if err == nil || len(line) > 0 {
 			if ev, ok, perr := p.FeedLine(line); perr != nil {
 				return perr
 			} else if ok && ev != nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/jsonutil"
 )
 
@@ -40,9 +41,8 @@ func TransformOpenAIResponsesSSEToChatCompletionsSSE(r io.Reader, w io.Writer) e
 
 	br := bufio.NewReader(r)
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			line = bytes.TrimRight(line, "\r\n")
+		line, err := readBoundedSSELine(br)
+		if err == nil || len(line) > 0 {
 			if ev, ok, perr := p.FeedLine(line); perr != nil {
 				return perr
 			} else if ok && ev != nil {
@@ -77,6 +77,7 @@ type sseEvent struct {
 type sseEventParser struct {
 	curEvent string
 	curData  [][]byte
+	curBytes int
 }
 
 func (p *sseEventParser) FeedLine(line []byte) (*sseEvent, bool, error) {
@@ -85,11 +86,20 @@ func (p *sseEventParser) FeedLine(line []byte) (*sseEvent, bool, error) {
 		ev, ok := p.Flush()
 		return ev, ok, nil
 	}
+	// Count every non-empty field line toward the per-event byte budget, matching
+	// sseEventBuf.addLine which counts all raw lines (event:, data:, comments, etc.).
+	if p.curBytes+len(trim) > dslconfig.MaxSSEEventBytes {
+		return nil, false, dslconfig.ErrSSEEventTooLarge
+	}
+	p.curBytes += len(trim)
 	if after, ok := bytes.CutPrefix(trim, sseEventPrefix); ok {
 		p.curEvent = string(bytes.TrimSpace(after))
 		return nil, false, nil
 	}
 	if after, ok := bytes.CutPrefix(trim, sseDataPrefix); ok {
+		if len(p.curData) >= dslconfig.MaxSSELinesPerEvent {
+			return nil, false, dslconfig.ErrSSETooManyLines
+		}
 		p.curData = append(p.curData, bytes.TrimSpace(after))
 		return nil, false, nil
 	}
@@ -99,12 +109,14 @@ func (p *sseEventParser) FeedLine(line []byte) (*sseEvent, bool, error) {
 func (p *sseEventParser) Flush() (*sseEvent, bool) {
 	if len(p.curData) == 0 {
 		p.curEvent = ""
+		p.curBytes = 0
 		return nil, false
 	}
 	payload := bytes.TrimSpace(bytes.Join(p.curData, []byte{'\n'}))
 	ev := strings.TrimSpace(p.curEvent)
 	p.curData = p.curData[:0]
 	p.curEvent = ""
+	p.curBytes = 0
 
 	if len(payload) == 0 || bytes.Equal(payload, sseDonePayload) {
 		return nil, false
