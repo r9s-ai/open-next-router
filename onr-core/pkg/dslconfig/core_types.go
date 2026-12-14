@@ -28,12 +28,12 @@ type ResponseTokenDetails struct {
 // for every rule that fired during a billing extraction.
 //
 // CopyToRoot controls an optional observability shortcut: when true on any rule
-// for a given dimension, the merged aggregate value for that dimension is also
-// written into UpstreamUsageRoot (access_log) under the dimension name. This is
+// for a given dimension+unit, this fact's value is written into UpstreamUsageRoot
+// (access_log) under the dimension name via last-write-wins semantics. This is
 // useful for computed boolean flags (e.g. cache_explicit) that are derived from
 // request-body scanning and would otherwise only appear in DebugFacts. The flag
-// is OR-ed across all rules of the same dimension during merging, so it only
-// needs to be set on one rule per dimension.
+// is OR-ed across all rules of the same dimension+unit, so it only needs to be
+// set on one rule per dimension+unit.
 type UsageFact struct {
 	Dimension  string            `json:"dimension,omitempty"`
 	Unit       string            `json:"unit,omitempty"`
