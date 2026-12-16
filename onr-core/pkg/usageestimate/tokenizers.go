@@ -247,4 +247,3 @@ func (ct *CloseSourceTokenizer) ApplyChatTemplate() string {
 	}
 	return strings.TrimSuffix(ct.textBuilder.String(), " ")
 }
-

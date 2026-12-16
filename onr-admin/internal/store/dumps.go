@@ -405,4 +405,3 @@ func parseDumpOrigin(sum *DumpSummary, raw string) {
 		sum.Stream = v.Stream
 	}
 }
-
