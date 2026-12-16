@@ -2,22 +2,11 @@ package logx
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/mattn/go-isatty"
 )
-
-var enableColor = isatty.IsTerminal(os.Stdout.Fd()) && strings.TrimSpace(os.Getenv("NO_COLOR")) == ""
-
-func ColorEnabled() bool { return enableColor }
-
-func ColorizeStatus(status int) string {
-	return ColorizeStatusWith(status, enableColor)
-}
 
 func ColorizeStatusWith(status int, color bool) string {
 	if !color {
@@ -41,22 +30,6 @@ func ColorizeStatusWith(status int, color bool) string {
 	default:
 		return red + fmt.Sprintf("%d", status) + reset
 	}
-}
-
-// FormatRequestLine prints a single line request log.
-//
-// Example:
-// [ONR] 2026/01/26 - 17:44:22 | 200 | 12.3ms | 127.0.0.1 | GET "/v1/models" | provider=openai model=gpt-4o-mini
-func FormatRequestLine(
-	ts time.Time,
-	status int,
-	latency time.Duration,
-	clientIP string,
-	method string,
-	path string,
-	fields map[string]any,
-) string {
-	return FormatRequestLineWithColor(ts, status, latency, clientIP, method, path, fields, enableColor)
 }
 
 func FormatRequestLineWithColor(
