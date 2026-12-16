@@ -232,13 +232,6 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-func ResolveProvidersDir(cfg *Config) string {
-	if cfg != nil && strings.TrimSpace(cfg.Providers.Dir) != "" {
-		return strings.TrimSpace(cfg.Providers.Dir)
-	}
-	return DefaultProvidersDir
-}
-
 func ResolveProviderDSLSource(cfg *Config) (string, bool) {
 	if cfg != nil && strings.TrimSpace(cfg.Providers.Dir) != "" {
 		p := strings.TrimSpace(cfg.Providers.Dir)

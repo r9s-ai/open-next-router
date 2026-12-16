@@ -38,10 +38,6 @@ func NewChunkCollector(mode string) (ChunkCollector, error) {
 	}
 }
 
-func NewChunkCollecter(mode string) (ChunkCollecter, error) {
-	return NewChunkCollector(mode)
-}
-
 func parseChunkObject(payload []byte) (map[string]any, bool, error) {
 	payload = bytes.TrimSpace(payload)
 	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {

@@ -1,7 +1,5 @@
 package logx
 
-import "sort"
-
 type AccessLogContextFieldSpec struct {
 	CtxKey string
 	LogKey string
@@ -98,18 +96,6 @@ func AccessLogContextFieldSpecs() []AccessLogContextFieldSpec {
 	return out
 }
 
-func StandardUsageContextFieldSpecs() []AccessLogContextFieldSpec {
-	out := make([]AccessLogContextFieldSpec, len(standardUsageContextFieldSpecs))
-	copy(out, standardUsageContextFieldSpecs)
-	return out
-}
-
-func CostContextFieldSpecs() []AccessLogContextFieldSpec {
-	out := make([]AccessLogContextFieldSpec, len(costContextFieldSpecs))
-	copy(out, costContextFieldSpecs)
-	return out
-}
-
 func StandardUsageContextKey(logKey string) (string, bool) {
 	ctxKey, ok := standardUsageContextKeys[logKey]
 	return ctxKey, ok
@@ -118,20 +104,6 @@ func StandardUsageContextKey(logKey string) (string, bool) {
 func CostContextKey(logKey string) (string, bool) {
 	ctxKey, ok := costContextKeys[logKey]
 	return ctxKey, ok
-}
-
-func IsStandardUsageField(key string) bool {
-	_, ok := standardUsageFieldKeys[key]
-	return ok
-}
-
-func AccessLogAllowedVars() []string {
-	keys := make([]string, 0, len(allowedAccessLogVars))
-	for k := range allowedAccessLogVars {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 func newFieldSet(keys []string) map[string]struct{} {

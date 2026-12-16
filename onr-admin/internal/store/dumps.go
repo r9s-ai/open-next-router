@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -407,79 +406,3 @@ func parseDumpOrigin(sum *DumpSummary, raw string) {
 	}
 }
 
-func DumpUniqueOptions(dumps []DumpSummary) (providers []string, models []string, paths []string, statuses []int) {
-	pset := map[string]struct{}{}
-	mset := map[string]struct{}{}
-	pathset := map[string]struct{}{}
-	sset := map[int]struct{}{}
-
-	for _, d := range dumps {
-		if v := strings.TrimSpace(d.Provider); v != "" {
-			pset[v] = struct{}{}
-		}
-		if v := strings.TrimSpace(d.Model); v != "" {
-			mset[v] = struct{}{}
-		}
-		if v := strings.TrimSpace(d.URLPath); v != "" {
-			pathset[v] = struct{}{}
-		}
-		if d.ProxyStatus != 0 {
-			sset[d.ProxyStatus] = struct{}{}
-		}
-	}
-
-	for v := range pset {
-		providers = append(providers, v)
-	}
-	sort.Strings(providers)
-
-	for v := range mset {
-		models = append(models, v)
-	}
-	sort.Strings(models)
-
-	for v := range pathset {
-		paths = append(paths, v)
-	}
-	sort.Strings(paths)
-
-	for v := range sset {
-		statuses = append(statuses, v)
-	}
-	sort.Ints(statuses)
-
-	return providers, models, paths, statuses
-}
-
-func FormatDumpRow(d DumpSummary) string {
-	ts := d.Time
-	if ts.IsZero() {
-		ts = d.ModTime
-	}
-	timeText := "-"
-	if !ts.IsZero() {
-		timeText = ts.Format("2006-01-02 15:04:05")
-	}
-
-	status := "-"
-	if d.ProxyStatus != 0 {
-		status = strconv.Itoa(d.ProxyStatus)
-	}
-	provider := strings.TrimSpace(d.Provider)
-	if provider == "" {
-		provider = "-"
-	}
-	model := strings.TrimSpace(d.Model)
-	if model == "" {
-		model = "-"
-	}
-	path := strings.TrimSpace(d.URLPath)
-	if path == "" {
-		path = "-"
-	}
-	rid := strings.TrimSpace(d.RequestID)
-	if rid == "" {
-		rid = strings.TrimSuffix(d.FileName, filepath.Ext(d.FileName))
-	}
-	return fmt.Sprintf("%s status=%s provider=%s model=%s path=%s rid=%s", timeText, status, provider, model, path, rid)
-}
