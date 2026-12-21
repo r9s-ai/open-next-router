@@ -105,14 +105,6 @@ func ParseSystemLogLevel(level string) (SystemLogLevel, error) {
 	}
 }
 
-func NormalizeSystemLogLevel(level string) (string, error) {
-	parsed, err := ParseSystemLogLevel(level)
-	if err != nil {
-		return "", err
-	}
-	return systemLogLevelString(parsed), nil
-}
-
 func shouldEnableSystemLogColor(isTTY bool, noColor string) bool {
 	return isTTY && strings.TrimSpace(noColor) == ""
 }

@@ -1,7 +1,5 @@
 package logx
 
-import "sort"
-
 type AccessLogContextFieldSpec struct {
 	CtxKey string
 	LogKey string
@@ -62,8 +60,6 @@ var leadingAccessFieldOrder = []string{
 	"tps",
 }
 
-var standardUsageFieldOrder = logKeysOfSpecs(standardUsageContextFieldSpecs)
-
 var baseAccessLogContextFieldSpecs = []AccessLogContextFieldSpec{
 	{CtxKey: "onr.provider", LogKey: "provider"},
 	{CtxKey: "onr.provider_source", LogKey: "provider_source"},
@@ -86,7 +82,6 @@ var accessLogContextFieldSpecs = combineAccessLogContextFieldSpecs(
 
 var tokenFieldKeys = newFieldSet(trailingTokenFieldOrder)
 var leadingAccessFieldKeys = newFieldSet(leadingAccessFieldOrder)
-var standardUsageFieldKeys = newFieldSet(standardUsageFieldOrder)
 var standardUsageContextKeys = newContextKeySet(standardUsageContextFieldSpecs)
 var costContextKeys = newContextKeySet(costContextFieldSpecs)
 var fixedAccessFieldKeys = newFixedAccessFieldSet(accessLogContextFieldSpecs, tokenFieldKeys)
@@ -95,18 +90,6 @@ var allowedAccessLogVars = newAccessLogAllowedVarSet(accessLogContextFieldSpecs)
 func AccessLogContextFieldSpecs() []AccessLogContextFieldSpec {
 	out := make([]AccessLogContextFieldSpec, len(accessLogContextFieldSpecs))
 	copy(out, accessLogContextFieldSpecs)
-	return out
-}
-
-func StandardUsageContextFieldSpecs() []AccessLogContextFieldSpec {
-	out := make([]AccessLogContextFieldSpec, len(standardUsageContextFieldSpecs))
-	copy(out, standardUsageContextFieldSpecs)
-	return out
-}
-
-func CostContextFieldSpecs() []AccessLogContextFieldSpec {
-	out := make([]AccessLogContextFieldSpec, len(costContextFieldSpecs))
-	copy(out, costContextFieldSpecs)
 	return out
 }
 
@@ -120,32 +103,10 @@ func CostContextKey(logKey string) (string, bool) {
 	return ctxKey, ok
 }
 
-func IsStandardUsageField(key string) bool {
-	_, ok := standardUsageFieldKeys[key]
-	return ok
-}
-
-func AccessLogAllowedVars() []string {
-	keys := make([]string, 0, len(allowedAccessLogVars))
-	for k := range allowedAccessLogVars {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 func newFieldSet(keys []string) map[string]struct{} {
 	out := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
 		out[key] = struct{}{}
-	}
-	return out
-}
-
-func logKeysOfSpecs(specs []AccessLogContextFieldSpec) []string {
-	out := make([]string, 0, len(specs))
-	for _, spec := range specs {
-		out = append(out, spec.LogKey)
 	}
 	return out
 }
