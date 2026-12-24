@@ -114,8 +114,8 @@ func TestMapOpenAIImagesEditsToGemini_SharesGenerationValidation(t *testing.T) {
 		"prompt required": {editRoot(map[string]any{"prompt": "   "}), CodeRequestPromptMissing, "prompt"},
 		"n above one":     {editRoot(map[string]any{"n": 2}), CodeRequestNOutOfRange, "n"},
 		"url unsupported": {editRoot(map[string]any{"response_format": "url"}), CodeRequestInvalidParameter, "response_format"},
-		"size below 3.0": {editRoot(map[string]any{
-			"model": "gemini-2.5-flash-image", "size": "1024x1024",
+		"size below 2.5": {editRoot(map[string]any{
+			"model": "gemini-2.0-flash-image", "size": "1024x1024",
 		}), CodeRequestSizeNotSupported, "size"},
 	}
 	for name, tc := range cases {
@@ -159,7 +159,7 @@ func TestMapOpenAIImagesEditsToGemini_Gemini3CarriesImageConfig(t *testing.T) {
 	if got := req.GenerationConfig.ImageConfig.AspectRatio; got != "16:9" {
 		t.Fatalf("aspectRatio=%q want 16:9", got)
 	}
-	// gemini-3-pro-image is the 4K-capable model, so hd resolves to 4K.
+	// gemini-3-pro-image supports 4K; hd resolves to 4K.
 	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "4K" {
 		t.Fatalf("imageSize=%q want 4K", got)
 	}
@@ -168,10 +168,33 @@ func TestMapOpenAIImagesEditsToGemini_Gemini3CarriesImageConfig(t *testing.T) {
 	}
 }
 
-// Models below 3.0 take no imageConfig, matching the Go adaptor.
-func TestMapOpenAIImagesEditsToGemini_PreGemini3OmitsImageConfig(t *testing.T) {
+func TestMapOpenAIImagesEditsToGemini_Gemini4CarriesImageConfig(t *testing.T) {
 	req, err := MapOpenAIImagesEditsToGeminiGenerateContentRequest(apitypes.JSONObject{
-		"model":  "gemini-2.5-flash-image",
+		"model":   "gemini-4-neon-image",
+		"prompt":  "make the sky blue",
+		"image":   []any{inlineFile("image/png", "SU1H")},
+		"size":    "16:9",
+		"quality": "hd",
+		"n":       1,
+	})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	if req.GenerationConfig.ImageConfig == nil {
+		t.Fatal("gemini-4 edit lost its imageConfig")
+	}
+	if got := req.GenerationConfig.ImageConfig.AspectRatio; got != "16:9" {
+		t.Fatalf("aspectRatio=%q want 16:9", got)
+	}
+	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "4K" {
+		t.Fatalf("imageSize=%q want 4K", got)
+	}
+}
+
+// Models below Gemini 2.5 take no imageConfig.
+func TestMapOpenAIImagesEditsToGemini_PreGemini25OmitsImageConfig(t *testing.T) {
+	req, err := MapOpenAIImagesEditsToGeminiGenerateContentRequest(apitypes.JSONObject{
+		"model":  "gemini-2.0-flash-image",
 		"prompt": "p",
 		"image":  []any{inlineFile("image/png", "SU1H")},
 	})
@@ -179,10 +202,38 @@ func TestMapOpenAIImagesEditsToGemini_PreGemini3OmitsImageConfig(t *testing.T) {
 		t.Fatalf("map: %v", err)
 	}
 	if req.GenerationConfig.ImageConfig != nil {
-		t.Fatalf("imageConfig=%+v want none below 3.0", req.GenerationConfig.ImageConfig)
+		t.Fatalf("imageConfig=%+v want none below 2.5", req.GenerationConfig.ImageConfig)
 	}
 	if len(req.GenerationConfig.ResponseModalities) != 0 {
-		t.Fatalf("responseModalities=%v want none below 3.0", req.GenerationConfig.ResponseModalities)
+		t.Fatalf("responseModalities=%v want none below 2.5", req.GenerationConfig.ResponseModalities)
+	}
+}
+
+// Gemini 2.5 non-lite edits inject imageConfig with imageSize "1K".
+// The Gemini 2.5 API silently ignores higher imageSize values; only Gemini 3+
+// supports multi-resolution output (2K/4K).
+func TestMapOpenAIImagesEditsToGemini_Gemini25InjectsImageConfig(t *testing.T) {
+	req, err := MapOpenAIImagesEditsToGeminiGenerateContentRequest(apitypes.JSONObject{
+		"model":   "gemini-2.5-flash-image",
+		"prompt":  "make the sky blue",
+		"size":    "1024x1024",
+		"quality": "hd",
+		"image":   []any{inlineFile("image/png", "SU1H")},
+	})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	if req.GenerationConfig.ImageConfig == nil {
+		t.Fatal("gemini-2.5-flash-image edit lost its imageConfig")
+	}
+	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "1K" {
+		t.Fatalf("imageSize=%q want 1K", got)
+	}
+	if got := req.GenerationConfig.ImageConfig.AspectRatio; got != "1:1" {
+		t.Fatalf("aspectRatio=%q want 1:1", got)
+	}
+	if got := req.GenerationConfig.ResponseModalities; len(got) != 2 || got[0] != "TEXT" || got[1] != "IMAGE" {
+		t.Fatalf("responseModalities=%v want [TEXT IMAGE]", got)
 	}
 }
 

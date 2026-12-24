@@ -8,6 +8,82 @@ import (
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/apitypes"
 )
 
+func TestParseGeminiModelKind(t *testing.T) {
+	cases := []struct {
+		model             string
+		isGemini          bool
+		major             int
+		minor             int
+		isModern          bool
+		supports4KHighest bool
+	}{
+		// Standard versioned models
+		{"gemini-3-flash", true, 3, 0, true, true},
+		{"gemini-3-pro", true, 3, 0, true, true},
+		{"gemini-3.0-flash", true, 3, 0, true, true},
+		{"gemini-3.1-flash", true, 3, 1, true, true},
+		{"gemini-3.1-flash-lite", true, 3, 1, true, false}, // lite caps at 1K
+		{"gemini-2.5-pro", true, 2, 5, false, false},       // 2.5 non-lite: imageConfig ok, imageSize capped at 1K
+		{"gemini-2.5-flash", true, 2, 5, false, false},
+		{"gemini-2.5-flash-image", true, 2, 5, false, false},
+		{"gemini-2.5-flash-lite", true, 2, 5, false, false},
+		{"gemini-2.0-flash", true, 2, 0, false, false},
+		{"gemini-1.5-pro", true, 1, 5, false, false},
+
+		// nano-banana scheme
+		{"gemini-nano-banana-3", true, 3, 0, true, true},
+		{"gemini-nano-banana-3-lite", true, 3, 0, true, false},
+		{"gemini-nano-banana-2", true, 2, 0, false, false},
+
+		// Gemini 4 (neon/hydrogen/helium are XHIGH-capable, carbon is not — all parse identically here)
+		{"gemini-4-neon", true, 4, 0, true, true},
+		{"gemini-4-carbon", true, 4, 0, true, true},
+		{"gemini-4-hydrogen", true, 4, 0, true, true},
+		{"gemini-4-lite", true, 4, 0, true, false},
+
+		// Pure codenames resolved via geminiCodenameMajors
+		{"gemini-helium", true, 4, 0, true, true}, // helium maps to major=4
+
+		// Unknown / non-numeric version — IsGemini true but major=0, not modern
+		{"gemini-future", true, 0, 0, false, false},
+		{"gemini-ultra", true, 0, 0, false, false},
+
+		// Three-part version: patch component causes minor to drop to 0
+		{"gemini-3.1.1", true, 3, 0, true, true},
+		{"gemini-3.1.1-flash", true, 3, 0, true, true},
+		{"gemini-2.5.1-pro", true, 2, 0, false, false}, // minor falls back to 0 (Atoi("5.1") fails)
+
+		// Non-gemini models
+		{"gpt-4o", false, 0, 0, false, false},
+		{"claude-3-opus", false, 0, 0, false, false},
+		{"", false, 0, 0, false, false},
+
+		// Case-insensitive
+		{"Gemini-3-Flash", true, 3, 0, true, true},
+		{"GEMINI-NANO-BANANA-3", true, 3, 0, true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.model, func(t *testing.T) {
+			k := ParseGeminiModelKind(tc.model)
+			if k.IsGemini() != tc.isGemini {
+				t.Errorf("IsGemini got %v want %v", k.IsGemini(), tc.isGemini)
+			}
+			if k.Major() != tc.major {
+				t.Errorf("Major got %d want %d", k.Major(), tc.major)
+			}
+			if k.Minor() != tc.minor {
+				t.Errorf("Minor got %d want %d", k.Minor(), tc.minor)
+			}
+			if k.IsModern() != tc.isModern {
+				t.Errorf("IsModern got %v want %v", k.IsModern(), tc.isModern)
+			}
+			if k.supports4KHighest() != tc.supports4KHighest {
+				t.Errorf("supports4KHighest got %v want %v", k.supports4KHighest(), tc.supports4KHighest)
+			}
+		})
+	}
+}
+
 func TestMapOpenAIImagesToGeminiGenerateContentRequest_Gemini3(t *testing.T) {
 	root := apitypes.JSONObject{
 		"model":   "gemini-3-pro-image",
@@ -56,25 +132,96 @@ func TestMapOpenAIImagesToGeminiGenerateContentRequest_Gemini3(t *testing.T) {
 	}
 }
 
-func TestMapOpenAIImagesToGeminiGenerateContentRequest_NonGemini3(t *testing.T) {
+// Gemini 2.0 and older models that do not accept imageConfig.
+func TestMapOpenAIImagesToGeminiGenerateContentRequest_OlderGemini(t *testing.T) {
 	root := apitypes.JSONObject{
-		"model":  "gemini-2.5-flash-image",
+		"model":  "gemini-2.0-flash-image",
 		"prompt": "a blue whale",
 	}
 	req, err := MapOpenAIImagesToGeminiGenerateContentRequest(root)
 	if err != nil {
 		t.Fatalf("map request: %v", err)
 	}
-	// 非 gemini-3:不注入 imageConfig / responseModalities
+	// Pre-2.5 models do not accept imageConfig / responseModalities.
 	if req.GenerationConfig.ImageConfig != nil {
-		t.Fatalf("non-gemini3 should not set imageConfig, got %#v", req.GenerationConfig.ImageConfig)
+		t.Fatalf("gemini-2.0 should not set imageConfig, got %#v", req.GenerationConfig.ImageConfig)
 	}
 	if len(req.GenerationConfig.ResponseModalities) != 0 {
-		t.Fatalf("non-gemini3 should not set responseModalities, got %#v", req.GenerationConfig.ResponseModalities)
+		t.Fatalf("gemini-2.0 should not set responseModalities, got %#v", req.GenerationConfig.ResponseModalities)
 	}
 	// n 缺省不设置 candidateCount
 	if req.GenerationConfig.CandidateCount != 0 {
 		t.Fatalf("candidateCount got %d want 0", req.GenerationConfig.CandidateCount)
+	}
+}
+
+// Gemini 2.5 non-lite supports imageConfig with imageSize "2K".
+func TestMapOpenAIImagesToGeminiGenerateContentRequest_Gemini25(t *testing.T) {
+	root := apitypes.JSONObject{
+		"model":   "gemini-2.5-flash-image",
+		"prompt":  "a blue whale",
+		"size":    "1792x1024",
+		"quality": "hd",
+	}
+	req, err := MapOpenAIImagesToGeminiGenerateContentRequest(root)
+	if err != nil {
+		t.Fatalf("map request: %v", err)
+	}
+	if req.GenerationConfig.ImageConfig == nil {
+		t.Fatalf("gemini-2.5-flash-image should set imageConfig")
+	}
+	if req.GenerationConfig.ImageConfig.AspectRatio != "16:9" {
+		t.Fatalf("aspectRatio got %q want 16:9", req.GenerationConfig.ImageConfig.AspectRatio)
+	}
+	// hd + non-lite Gemini 2.5 → 1K (API silently ignores higher values; only Gemini 3+ supports multi-resolution)
+	if req.GenerationConfig.ImageConfig.ImageSize != "1K" {
+		t.Fatalf("imageSize got %q want 1K", req.GenerationConfig.ImageConfig.ImageSize)
+	}
+	if got := req.GenerationConfig.ResponseModalities; len(got) != 2 || got[0] != "TEXT" || got[1] != "IMAGE" {
+		t.Fatalf("responseModalities got %#v want [TEXT IMAGE]", got)
+	}
+}
+
+func TestMapOpenAIImagesToGeminiGenerateContentRequest_NanoBanana3(t *testing.T) {
+	root := apitypes.JSONObject{
+		"model":   "gemini-nano-banana-3",
+		"prompt":  "a mountain lake",
+		"n":       float64(1),
+		"size":    "1792x1024",
+		"quality": "hd",
+	}
+	req, err := MapOpenAIImagesToGeminiGenerateContentRequest(root)
+	if err != nil {
+		t.Fatalf("map request: %v", err)
+	}
+	if got := req.GenerationConfig.ResponseModalities; len(got) != 2 || got[0] != "TEXT" || got[1] != "IMAGE" {
+		t.Fatalf("responseModalities got %#v want [TEXT IMAGE]", got)
+	}
+	if req.GenerationConfig.ImageConfig == nil {
+		t.Fatalf("imageConfig nil for gemini-nano-banana-3")
+	}
+	// 1792x1024 -> 16:9; hd + non-lite nano-banana-3 -> 4K
+	if req.GenerationConfig.ImageConfig.AspectRatio != "16:9" {
+		t.Fatalf("aspectRatio got %q want 16:9", req.GenerationConfig.ImageConfig.AspectRatio)
+	}
+	if req.GenerationConfig.ImageConfig.ImageSize != "4K" {
+		t.Fatalf("imageSize got %q want 4K", req.GenerationConfig.ImageConfig.ImageSize)
+	}
+}
+
+func TestMapOpenAIImagesToGeminiGenerateContentRequest_FlashImage4K(t *testing.T) {
+	// gemini-3.1-flash-image (non-lite Gemini 3) supports 4K
+	root := apitypes.JSONObject{
+		"model":   "gemini-3.1-flash-image",
+		"prompt":  "a mountain lake",
+		"quality": "hd",
+	}
+	req, err := MapOpenAIImagesToGeminiGenerateContentRequest(root)
+	if err != nil {
+		t.Fatalf("map request: %v", err)
+	}
+	if req.GenerationConfig.ImageConfig == nil || req.GenerationConfig.ImageConfig.ImageSize != "4K" {
+		t.Fatalf("gemini-3.1-flash-image hd: imageSize got %v want 4K", req.GenerationConfig.ImageConfig)
 	}
 }
 
@@ -97,9 +244,26 @@ func TestMapOpenAIImagesToGeminiGenerateContentRequest_Validation(t *testing.T) 
 		{"n_1_ok", apitypes.JSONObject{"model": "gemini-3-pro-image", "prompt": "x", "n": float64(1)}, false},
 		{"gemini3_bad_size", apitypes.JSONObject{"model": "gemini-3-pro-image", "prompt": "x", "size": "999x999"}, true},
 		{"gemini3_bad_quality", apitypes.JSONObject{"model": "gemini-3-pro-image", "prompt": "x", "quality": "ultra"}, true},
-		{"below3_size_rejected", apitypes.JSONObject{"model": "gemini-2.5-flash-image", "prompt": "x", "size": "1024x1024"}, true},
-		{"below3_quality_rejected", apitypes.JSONObject{"model": "gemini-2.5-flash-image", "prompt": "x", "quality": "hd"}, true},
-		{"below3_plain_ok", apitypes.JSONObject{"model": "gemini-2.5-flash-image", "prompt": "x"}, false},
+		// Pre-2.5 models reject size/quality; 2.5 non-lite accepts them.
+		{"below25_size_rejected", apitypes.JSONObject{"model": "gemini-2.0-flash-image", "prompt": "x", "size": "1024x1024"}, true},
+		{"below25_quality_rejected", apitypes.JSONObject{"model": "gemini-2.0-flash-image", "prompt": "x", "quality": "hd"}, true},
+		{"below25_plain_ok", apitypes.JSONObject{"model": "gemini-2.0-flash-image", "prompt": "x"}, false},
+		{"gemini25_size_ok", apitypes.JSONObject{"model": "gemini-2.5-flash-image", "prompt": "x", "size": "1024x1024"}, false},
+		{"gemini25_quality_hd_ok", apitypes.JSONObject{"model": "gemini-2.5-flash-image", "prompt": "x", "quality": "hd"}, false},
+		{"gemini25_bad_quality", apitypes.JSONObject{"model": "gemini-2.5-flash-image", "prompt": "x", "quality": "ultra"}, true},
+		{"gemini25_bad_size", apitypes.JSONObject{"model": "gemini-2.5-flash-image", "prompt": "x", "size": "999x999"}, true},
+		{"gemini25_lite_quality_rejected", apitypes.JSONObject{"model": "gemini-2.5-flash-lite-image", "prompt": "x", "quality": "hd"}, true},
+		{"gemini25_plain_ok", apitypes.JSONObject{"model": "gemini-2.5-flash-image", "prompt": "x"}, false},
+		{"flash_image_size_ok", apitypes.JSONObject{"model": "gemini-3.1-flash-image", "prompt": "x", "size": "1024x1024"}, false},
+		{"flash_image_quality_ok", apitypes.JSONObject{"model": "gemini-3.1-flash-image", "prompt": "x", "quality": "hd"}, false},
+		{"flash_image_bad_size", apitypes.JSONObject{"model": "gemini-3.1-flash-image", "prompt": "x", "size": "999x999"}, true},
+		{"nano_banana_size_ok", apitypes.JSONObject{"model": "gemini-nano-banana-3", "prompt": "x", "size": "1024x1024"}, false},
+		{"flash_lite_size_ok", apitypes.JSONObject{"model": "gemini-3.1-flash-lite-image", "prompt": "x", "size": "1024x1024"}, false},
+		{"gemini4_size_ok", apitypes.JSONObject{"model": "gemini-4-neon-image", "prompt": "x", "size": "1024x1024"}, false},
+		{"gemini4_quality_ok", apitypes.JSONObject{"model": "gemini-4-neon-image", "prompt": "x", "quality": "hd"}, false},
+		{"gemini4_bad_size", apitypes.JSONObject{"model": "gemini-4-neon-image", "prompt": "x", "size": "999x999"}, true},
+		{"gemini4_bad_quality", apitypes.JSONObject{"model": "gemini-4-neon-image", "prompt": "x", "quality": "ultra"}, true},
+		{"gemini4_lite_size_ok", apitypes.JSONObject{"model": "gemini-4-lite-image", "prompt": "x", "size": "1024x1024"}, false},
 	}
 	for _, tc := range cases {
 		if _, err := MapOpenAIImagesToGeminiGenerateContentRequest(tc.root); (err != nil) != tc.wantErr {
@@ -108,14 +272,64 @@ func TestMapOpenAIImagesToGeminiGenerateContentRequest_Validation(t *testing.T) 
 	}
 }
 
-func TestGeminiImageSizeAndAspect(t *testing.T) {
-	// hd + 非 pro-image -> 2K
-	if got := geminiImageSize("gemini-3-flash-image", "hd"); got != "2K" {
-		t.Fatalf("2K case got %q", got)
+func TestMapOpenAIImagesToGeminiGenerateContentRequest_Gemini4(t *testing.T) {
+	root := apitypes.JSONObject{
+		"model":   "gemini-4-neon-image",
+		"prompt":  "a mountain",
+		"n":       float64(1),
+		"size":    "1792x1024",
+		"quality": "hd",
 	}
-	// 非 hd -> 1K
-	if got := geminiImageSize("gemini-3-pro-image", "standard"); got != "1K" {
+	req, err := MapOpenAIImagesToGeminiGenerateContentRequest(root)
+	if err != nil {
+		t.Fatalf("map request: %v", err)
+	}
+	if got := req.GenerationConfig.ResponseModalities; len(got) != 2 || got[0] != "TEXT" || got[1] != "IMAGE" {
+		t.Fatalf("responseModalities got %#v want [TEXT IMAGE]", got)
+	}
+	if req.GenerationConfig.ImageConfig == nil {
+		t.Fatalf("imageConfig nil for gemini-4")
+	}
+	if req.GenerationConfig.ImageConfig.AspectRatio != "16:9" {
+		t.Fatalf("aspectRatio got %q want 16:9", req.GenerationConfig.ImageConfig.AspectRatio)
+	}
+	if req.GenerationConfig.ImageConfig.ImageSize != "4K" {
+		t.Fatalf("imageSize got %q want 4K", req.GenerationConfig.ImageConfig.ImageSize)
+	}
+}
+
+func TestGeminiImageSizeAndAspect(t *testing.T) {
+	kindOf := ParseGeminiModelKind
+	// 非 hd -> 1K regardless of model
+	if got := geminiImageSize(kindOf("gemini-3-pro-image"), "standard"); got != "1K" {
 		t.Fatalf("1K case got %q", got)
+	}
+	// hd + modern non-lite -> 4K (Gemini 3+ all support 4K)
+	if got := geminiImageSize(kindOf("gemini-3-pro-image"), "hd"); got != "4K" {
+		t.Fatalf("gemini-3-pro-image hd got %q want 4K", got)
+	}
+	if got := geminiImageSize(kindOf("gemini-3.1-flash-image"), "hd"); got != "4K" {
+		t.Fatalf("gemini-3.1-flash-image hd got %q want 4K", got)
+	}
+	if got := geminiImageSize(kindOf("gemini-nano-banana-3"), "hd"); got != "4K" {
+		t.Fatalf("gemini-nano-banana-3 hd got %q want 4K", got)
+	}
+	if got := geminiImageSize(kindOf("gemini-4-neon-image"), "hd"); got != "4K" {
+		t.Fatalf("gemini-4-neon-image hd got %q want 4K", got)
+	}
+	// hd + non-lite Gemini 2.5 → 1K (API silently caps at 1K; 2K/4K are only supported on Gemini 3+)
+	if got := geminiImageSize(kindOf("gemini-2.5-flash-image"), "hd"); got != "1K" {
+		t.Fatalf("gemini-2.5-flash-image hd got %q want 1K", got)
+	}
+	// hd + lite -> 1K (lite models cap at 1K; hd maps to the highest supported size)
+	if got := geminiImageSize(kindOf("gemini-4-lite-image"), "hd"); got != "1K" {
+		t.Fatalf("gemini-4-lite-image hd got %q want 1K", got)
+	}
+	if got := geminiImageSize(kindOf("gemini-3.1-flash-lite-image"), "hd"); got != "1K" {
+		t.Fatalf("gemini-3.1-flash-lite-image hd got %q want 1K", got)
+	}
+	if got := geminiImageSize(kindOf("gemini-2.5-flash-lite-image"), "hd"); got != "1K" {
+		t.Fatalf("gemini-2.5-flash-lite-image hd got %q want 1K", got)
 	}
 	// 直接比例透传
 	if got := geminiImageAspectRatio("21:9"); got != "21:9" {
@@ -165,7 +379,7 @@ func TestMapGeminiGenerateContentToOpenAIImagesResponse(t *testing.T) {
 		t.Fatalf("revised_prompt got %v", item["revised_prompt"])
 	}
 	usage, _ := out["usage"].(apitypes.JSONObject)
-	if usage == nil || usage["prompt_tokens"] != 12 || usage["completion_tokens"] != 1290 || usage["total_tokens"] != 1302 {
+	if usage == nil || usage["input_tokens"] != 12 || usage["output_tokens"] != 1290 || usage["total_tokens"] != 1302 {
 		t.Fatalf("usage mapping wrong: %#v", out["usage"])
 	}
 	if _, ok := out["created"]; !ok {
@@ -243,8 +457,8 @@ func TestMapGeminiGenerateContentToOpenAIImagesResponse_UsageDetails(t *testing.
 		t.Fatalf("missing usage: %#v", out)
 	}
 	// Go 口径:1366-12=1354,而不是 candidatesTokenCount 的 1290。
-	if usage["completion_tokens"] != 1354 {
-		t.Fatalf("completion_tokens got %v want 1354", usage["completion_tokens"])
+	if usage["output_tokens"] != 1354 {
+		t.Fatalf("output_tokens got %v want 1354", usage["output_tokens"])
 	}
 	details, _ := usage["output_tokens_details"].(apitypes.JSONObject)
 	if details == nil || details["image_tokens"] != 1290 {
