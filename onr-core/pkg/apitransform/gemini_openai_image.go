@@ -121,16 +121,25 @@ func (k GeminiModelKind) IsModern() bool {
 	return k.major >= 3
 }
 
-// supports4K reports whether the model can produce 4K images.
-// Only Gemini 4+ non-lite variants support 4K; Gemini 3 non-lite is capped at 2K.
-func (k GeminiModelKind) supports4K() bool {
-	return k.major >= 4 && !k.isLite
+// supports4KHighest reports whether 4K is the highest image size the model supports.
+// All modern Gemini non-lite variants (major >= 3) support 4K; lite variants are capped at 1K.
+func (k GeminiModelKind) supports4KHighest() bool {
+	return k.IsModern() && !k.isLite
 }
 
-// supports2K reports whether the model can produce 2K images.
-// Gemini 3 non-lite variants support 2K but not 4K; lite variants are capped at 1K.
-func (k GeminiModelKind) supports2K() bool {
-	return k.major == 3 && !k.isLite
+// supports2KHighest reports whether 2K is the highest image size the model supports.
+// Gemini 2.5 non-lite models (major == 2, minor >= 5) accept imageConfig with
+// imageSize "2K"; lite variants and older Gemini 2.x models are not known to
+// accept imageConfig at all.
+func (k GeminiModelKind) supports2KHighest() bool {
+	return k.major == 2 && k.minor >= 5 && !k.isLite
+}
+
+// supportsImageConfig reports whether the model accepts the imageConfig block
+// (size and quality parameters). This covers Gemini 3+ and Gemini 2.5 non-lite;
+// lite Gemini 2.5 and all older models reject size/quality at validation time.
+func (k GeminiModelKind) supportsImageConfig() bool {
+	return k.IsModern() || k.supports2KHighest()
 }
 
 // geminiImageNormalizeSize lowercases, trims and removes spaces from an OpenAI
@@ -172,12 +181,10 @@ func validateGeminiImageOptions(kind GeminiModelKind, prompt, size, quality, res
 			"response_format 'url' is not supported for this channel")
 	}
 	normalizedQuality := strings.ToLower(quality)
-	// Modern covers both gemini-3+ versioned models and all nano-banana models;
-	// both naming schemes support the same imageConfig parameter set.
-	// Nano-banana 3 also accepts 1:4, 4:1, 1:8, 8:1 aspect ratios that are not
-	// in our map; clients using those will receive a rejection here. We accept
-	// that limitation rather than maintaining a separate nano-banana ratio set.
-	if kind.IsModern() {
+	// supportsImageConfig covers Gemini 3+ and Gemini 2.5 non-lite; both share
+	// the same imageConfig parameter set. Nano-banana 3 also accepts 1:4, 4:1,
+	// 1:8, 8:1 aspect ratios not in our map; clients using those get a rejection.
+	if kind.supportsImageConfig() {
 		if size != "" {
 			if _, ok := geminiImageAspectRatios[geminiImageNormalizeSize(size)]; !ok {
 				return newRequestMappingError(CodeRequestSizeNotSupported, "size",
@@ -190,15 +197,16 @@ func validateGeminiImageOptions(kind GeminiModelKind, prompt, size, quality, res
 		}
 		return nil
 	}
-	// Pre-3.0 models do not accept imageConfig at all; reject early so the
-	// client gets a typed error rather than an opaque upstream failure.
+	// Models below Gemini 2.5 (major < 2 or major == 2 with minor < 5) and
+	// Gemini 2.5 lite do not accept imageConfig; reject early so the client gets a
+	// typed error rather than an opaque upstream failure.
 	if size != "" {
 		return newRequestMappingError(CodeRequestSizeNotSupported, "size",
-			"size/aspect_ratio is not supported for Gemini models below 3.0")
+			"size/aspect_ratio is not supported for this Gemini model")
 	}
 	if quality != "" {
 		return newRequestMappingError(CodeRequestInvalidParameter, "quality",
-			"quality is not supported for Gemini models below 3.0")
+			"quality is not supported for this Gemini model")
 	}
 	return nil
 }
@@ -206,19 +214,24 @@ func validateGeminiImageOptions(kind GeminiModelKind, prompt, size, quality, res
 // geminiImageSize maps OpenAI quality to a Gemini image size using the
 // pre-parsed kind. The OpenAI quality enum has only two values (standard and hd),
 // so the mapping selects the highest tier the model supports for hd:
-//   - hd + Gemini 4+ non-lite → 4K
-//   - hd + Gemini 3 non-lite  → 2K (Gemini 3 is capped at 2K by the API)
-//   - hd + lite               → 1K (lite variants are capped at 1K by the API)
-//   - standard (or any other) → 1K
+//   - hd + non-lite modern (Gemini 3+)      → 4K
+//   - hd + non-lite Gemini 2.5 (minor >= 5) → 2K
+//   - hd + lite                             → 1K (lite variants are capped at 1K by the API)
+//   - standard (or any other quality)       → 1K
+//
+// This function is only called after validateGeminiImageOptions succeeds;
+// validation rejects Gemini models below 2.5 (major < 2 or major == 2 with
+// minor < 5) before reaching here, so the 1K fallback is only reached for
+// lite variants of Gemini 2.5+ and Gemini 3+.
 //
 // Nano-banana 3 supports 8K, but we cap at 4K for hd because the OpenAI
 // quality enum has no higher tier; 4K is a reasonable default.
 func geminiImageSize(kind GeminiModelKind, quality string) string {
 	if strings.ToLower(strings.TrimSpace(quality)) == "hd" {
-		if kind.supports4K() {
+		if kind.supports4KHighest() {
 			return "4K"
 		}
-		if kind.supports2K() {
+		if kind.supports2KHighest() {
 			return "2K"
 		}
 	}
@@ -255,7 +268,7 @@ func MapOpenAIImagesToGeminiGenerateContentRequest(root apitypes.JSONObject) (*a
 	if n > 0 {
 		req.GenerationConfig.CandidateCount = n
 	}
-	if kind.IsModern() {
+	if kind.supportsImageConfig() {
 		req.GenerationConfig.ResponseModalities = []string{"TEXT", "IMAGE"}
 		req.GenerationConfig.ImageConfig = &apitypes.ImageConfig{
 			AspectRatio: geminiImageAspectRatio(size),

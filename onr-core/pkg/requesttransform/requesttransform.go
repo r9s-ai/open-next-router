@@ -1266,9 +1266,10 @@ func convertReasoningEffortToGeminiThinkingConfig(reasoningEffort string, model 
 				thinkingLevel = "XHIGH"
 			}
 		}
-		// Pro variants (e.g. gemini-3-pro-preview) only support LOW and HIGH; MEDIUM is
-		// not a valid level. Round up to HIGH so the caller gets the nearest valid level.
-		if kind.IsPro() && thinkingLevel == "MEDIUM" {
+		// Initial-release pro variants (minor == 0, e.g. gemini-3-pro-preview) only
+		// support LOW and HIGH; MEDIUM was added in point releases such as
+		// gemini-3.1-pro-preview. Round up to HIGH for the initial release only.
+		if kind.IsPro() && kind.Minor() == 0 && thinkingLevel == "MEDIUM" {
 			thinkingLevel = "HIGH"
 		}
 		return &apitypes.GeminiThinkingConfig{ThinkingLevel: thinkingLevel}

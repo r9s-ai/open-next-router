@@ -114,8 +114,8 @@ func TestMapOpenAIImagesEditsToGemini_SharesGenerationValidation(t *testing.T) {
 		"prompt required": {editRoot(map[string]any{"prompt": "   "}), CodeRequestPromptMissing, "prompt"},
 		"n above one":     {editRoot(map[string]any{"n": 2}), CodeRequestNOutOfRange, "n"},
 		"url unsupported": {editRoot(map[string]any{"response_format": "url"}), CodeRequestInvalidParameter, "response_format"},
-		"size below 3.0": {editRoot(map[string]any{
-			"model": "gemini-2.5-flash-image", "size": "1024x1024",
+		"size below 2.5": {editRoot(map[string]any{
+			"model": "gemini-2.0-flash-image", "size": "1024x1024",
 		}), CodeRequestSizeNotSupported, "size"},
 	}
 	for name, tc := range cases {
@@ -159,9 +159,9 @@ func TestMapOpenAIImagesEditsToGemini_Gemini3CarriesImageConfig(t *testing.T) {
 	if got := req.GenerationConfig.ImageConfig.AspectRatio; got != "16:9" {
 		t.Fatalf("aspectRatio=%q want 16:9", got)
 	}
-	// gemini-3-pro-image is capped at 2K; hd resolves to 2K.
-	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "2K" {
-		t.Fatalf("imageSize=%q want 2K", got)
+	// gemini-3-pro-image supports 4K; hd resolves to 4K.
+	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "4K" {
+		t.Fatalf("imageSize=%q want 4K", got)
 	}
 	if got := req.GenerationConfig.CandidateCount; got != 1 {
 		t.Fatalf("candidateCount=%d want 1", got)

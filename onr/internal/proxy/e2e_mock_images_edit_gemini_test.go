@@ -200,8 +200,8 @@ func TestE2EMock_ImagesEdits_Gemini(t *testing.T) {
 
 	genConfig, _ := gotUpstreamBody["generationConfig"].(map[string]any)
 	imageConfig, _ := genConfig["imageConfig"].(map[string]any)
-	if imageConfig["aspectRatio"] != "16:9" || imageConfig["imageSize"] != "2K" {
-		t.Fatalf("imageConfig got %#v want 16:9/2K", imageConfig)
+	if imageConfig["aspectRatio"] != "16:9" || imageConfig["imageSize"] != "4K" {
+		t.Fatalf("imageConfig got %#v want 16:9/4K", imageConfig)
 	}
 
 	// 响应侧:编辑的响应就是普通 generateContent 响应,复用 gemini_to_openai_images。

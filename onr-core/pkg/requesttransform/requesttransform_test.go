@@ -544,6 +544,7 @@ func TestApplyReqMap_OpenAIChatToGemini_VersionedOptions(t *testing.T) {
 		{name: "Gemini 4 Neon supports xhigh", model: "gemini-4-neon", effort: "xhigh", thinkingLevel: "XHIGH", modernFields: true},
 		{name: "Gemini 4 Carbon caps xhigh at high", model: "gemini-4-carbon", effort: "xhigh", thinkingLevel: "HIGH", modernFields: true},
 		{name: "Gemini 3 Pro clamps medium to high", model: "gemini-3-pro-preview", effort: "medium", thinkingLevel: "HIGH", modernFields: true},
+		{name: "Gemini 3.1 Pro allows medium", model: "gemini-3.1-pro-preview", effort: "medium", thinkingLevel: "MEDIUM", modernFields: true},
 		{name: "Gemini helium codename supports xhigh", model: "gemini-helium", effort: "xhigh", thinkingLevel: "XHIGH", modernFields: true},
 		{name: "future numeric version uses current fields", model: "gemini-5-pro", effort: "high", thinkingLevel: "HIGH", modernFields: true},
 		{name: "unknown version uses legacy fields", model: "gemini-future", effort: "high"},

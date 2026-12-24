@@ -113,8 +113,8 @@ func TestE2EMock_ImagesGenerations_Gemini(t *testing.T) {
 	if imageConfig["aspectRatio"] != "16:9" {
 		t.Fatalf("aspectRatio got %v want 16:9 (body=%#v)", imageConfig["aspectRatio"], gotUpstreamBody)
 	}
-	if imageConfig["imageSize"] != "2K" {
-		t.Fatalf("imageSize got %v want 2K", imageConfig["imageSize"])
+	if imageConfig["imageSize"] != "4K" {
+		t.Fatalf("imageSize got %v want 4K", imageConfig["imageSize"])
 	}
 
 	// 响应侧:inlineData 还原成 OpenAI images 形状。
@@ -203,9 +203,11 @@ func TestE2EMock_ImagesGenerations_Gemini_RejectedRequest(t *testing.T) {
 			apitransform.CodeRequestNOutOfRange, "n"},
 		{"prompt_missing", `{"model":"gemini-3-pro-image"}`,
 			apitransform.CodeRequestPromptMissing, "prompt"},
-		{"size_below_gemini3", `{"model":"gemini-2.5-flash-image","prompt":"x","size":"1024x1024"}`,
+		{"size_below_gemini25", `{"model":"gemini-2.0-flash-image","prompt":"x","size":"1024x1024"}`,
 			apitransform.CodeRequestSizeNotSupported, "size"},
-		{"quality_below_gemini3", `{"model":"gemini-2.5-flash-image","prompt":"x","quality":"hd"}`,
+		{"quality_below_gemini25", `{"model":"gemini-2.0-flash-image","prompt":"x","quality":"hd"}`,
+			apitransform.CodeRequestInvalidParameter, "quality"},
+		{"gemini25_bad_quality", `{"model":"gemini-2.5-flash-image","prompt":"x","quality":"ultra"}`,
 			apitransform.CodeRequestInvalidParameter, "quality"},
 		{"unsupported_aspect", `{"model":"gemini-3-pro-image","prompt":"x","size":"999x999"}`,
 			apitransform.CodeRequestSizeNotSupported, "size"},
