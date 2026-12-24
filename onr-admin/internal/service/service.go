@@ -121,12 +121,6 @@ func (s *Service) SubjectState(ctx context.Context, t, id string) (controlplane.
 	}
 	return s.cp.GetSubjectState(ctx, t, id)
 }
-func (s *Service) RedisPing(ctx context.Context) error {
-	if s.cp == nil {
-		return fmt.Errorf("redis is disabled")
-	}
-	return s.cp.Ping(ctx)
-}
 func (s *Service) BillingStats(ctx context.Context) (int64, int64, error) {
 	if s.cp == nil {
 		return 0, 0, fmt.Errorf("redis is disabled")

@@ -247,21 +247,3 @@ func (ct *CloseSourceTokenizer) ApplyChatTemplate() string {
 	}
 	return strings.TrimSuffix(ct.textBuilder.String(), " ")
 }
-
-type OpenSourceTokenizer struct {
-	ectx *EstimateContext
-}
-
-func NewOpenSourceTokenizer(ectx *EstimateContext) *OpenSourceTokenizer {
-
-	return &OpenSourceTokenizer{ectx: ectx}
-}
-func (ot *OpenSourceTokenizer) CountToken(prompt string) int {
-	return 0
-}
-func (ot *OpenSourceTokenizer) CountTokenByText(prompt string) int {
-	return 0
-}
-func (ot *OpenSourceTokenizer) ApplyChatTemplate() string {
-	return ""
-}
