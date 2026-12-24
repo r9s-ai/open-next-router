@@ -209,10 +209,9 @@ func TestMapOpenAIImagesEditsToGemini_PreGemini25OmitsImageConfig(t *testing.T) 
 	}
 }
 
-// Gemini 2.5 non-lite edits inject imageConfig with imageSize "2K".
-// TODO: verify that the Gemini API actually accepts imageSize="2K" for
-// gemini-2.5-flash-image; the value mirrors the generation path pending
-// upstream confirmation.
+// Gemini 2.5 non-lite edits inject imageConfig with imageSize "1K".
+// The Gemini 2.5 API silently ignores higher imageSize values; only Gemini 3+
+// supports multi-resolution output (2K/4K).
 func TestMapOpenAIImagesEditsToGemini_Gemini25InjectsImageConfig(t *testing.T) {
 	req, err := MapOpenAIImagesEditsToGeminiGenerateContentRequest(apitypes.JSONObject{
 		"model":   "gemini-2.5-flash-image",
@@ -227,8 +226,8 @@ func TestMapOpenAIImagesEditsToGemini_Gemini25InjectsImageConfig(t *testing.T) {
 	if req.GenerationConfig.ImageConfig == nil {
 		t.Fatal("gemini-2.5-flash-image edit lost its imageConfig")
 	}
-	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "2K" {
-		t.Fatalf("imageSize=%q want 2K", got)
+	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "1K" {
+		t.Fatalf("imageSize=%q want 1K", got)
 	}
 	if got := req.GenerationConfig.ImageConfig.AspectRatio; got != "1:1" {
 		t.Fatalf("aspectRatio=%q want 1:1", got)
