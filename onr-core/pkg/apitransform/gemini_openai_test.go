@@ -2,6 +2,7 @@ package apitransform
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -128,6 +129,129 @@ func TestMapGeminiGenerateContentToOpenAIChatCompletionsResponse_UsageFallbackWi
 	s := string(out)
 	if !containsAll(s, `"prompt_tokens":3`, `"completion_tokens":4`, `"total_tokens":7`) {
 		t.Fatalf("unexpected mapped output: %s", s)
+	}
+}
+
+// TestMapGeminiGenerateContentToOpenAIChatCompletionsResponse_ToolUsePromptTokens verifies
+// that toolUsePromptTokenCount is included in prompt_tokens and not leaked into completion_tokens.
+// Gemini formula: totalTokenCount = promptTokenCount + toolUsePromptTokenCount + candidatesTokenCount.
+func TestMapGeminiGenerateContentToOpenAIChatCompletionsResponse_ToolUsePromptTokens(t *testing.T) {
+	in := []byte(`{
+  "candidates":[{"index":0,"finishReason":"STOP","content":{"role":"model","parts":[{"text":"ok"}]}}],
+  "usageMetadata":{
+    "promptTokenCount":10,
+    "toolUsePromptTokenCount":25,
+    "candidatesTokenCount":50,
+    "totalTokenCount":85
+  }
+}`)
+	out, err := MapGeminiGenerateContentToOpenAIChatCompletionsResponse(in)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	s := string(out)
+	// prompt_tokens must include toolUsePromptTokenCount (10+25=35)
+	if !containsAll(s, `"prompt_tokens":35`, `"completion_tokens":50`, `"total_tokens":85`) {
+		t.Fatalf("toolUsePromptTokenCount not counted in prompt_tokens: %s", s)
+	}
+}
+
+// TestMapGeminiGenerateContentToOpenAIChatCompletionsResponse_PromptTokensDetailsNetCache verifies
+// that prompt_tokens_details uses NET (non-cached) counts for text/image/audio tokens so that
+// cached_tokens + text_tokens + image_tokens + audio_tokens = prompt_tokens (OpenAI additive breakdown).
+func TestMapGeminiGenerateContentToOpenAIChatCompletionsResponse_PromptTokensDetailsNetCache(t *testing.T) {
+	in := []byte(`{
+  "candidates":[{"index":0,"finishReason":"STOP","content":{"role":"model","parts":[{"text":"ok"}]}}],
+  "usageMetadata":{
+    "promptTokenCount":430,
+    "candidatesTokenCount":396,
+    "totalTokenCount":1059,
+    "cachedContentTokenCount":100,
+    "cacheTokensDetails":[
+      {"modality":"TEXT","tokenCount":60},
+      {"modality":"IMAGE","tokenCount":40}
+    ],
+    "promptTokensDetails":[
+      {"modality":"TEXT","tokenCount":200},
+      {"modality":"IMAGE","tokenCount":150},
+      {"modality":"AUDIO","tokenCount":80}
+    ],
+    "thoughtsTokenCount":233
+  }
+}`)
+	out, err := MapGeminiGenerateContentToOpenAIChatCompletionsResponse(in)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	s := string(out)
+	// cached_tokens=100, image=150-40=110 (net), audio=80-0=80; text_tokens not a standard chat.completions field
+	if !containsAll(s, `"cached_tokens":100`, `"image_tokens":110`, `"audio_tokens":80`) {
+		t.Fatalf("prompt_tokens_details not NET of cache: %s", s)
+	}
+	if strings.Contains(s, `"text_tokens"`) {
+		t.Fatalf("text_tokens should not appear in chat.completions prompt_tokens_details: %s", s)
+	}
+}
+
+// TestMapGeminiGenerateContentToOpenAIChatCompletionsResponse_CompletionTokensDetailsImageTokens
+// verifies that image_tokens appears in completion_tokens_details when candidatesTokensDetails
+// contains an IMAGE modality entry, so callers can identify image output token usage.
+func TestMapGeminiGenerateContentToOpenAIChatCompletionsResponse_CompletionTokensDetailsImageTokens(t *testing.T) {
+	in := []byte(`{
+  "candidates":[{"index":0,"finishReason":"STOP","content":{"role":"model","parts":[{"text":"ok"}]}}],
+  "usageMetadata":{
+    "promptTokenCount":430,
+    "candidatesTokenCount":903,
+    "totalTokenCount":2890,
+    "cachedContentTokenCount":100,
+    "cacheTokensDetails":[
+      {"modality":"TEXT","tokenCount":60},
+      {"modality":"IMAGE","tokenCount":40}
+    ],
+    "promptTokensDetails":[
+      {"modality":"TEXT","tokenCount":200},
+      {"modality":"IMAGE","tokenCount":150},
+      {"modality":"AUDIO","tokenCount":80}
+    ],
+    "candidatesTokensDetails":[
+      {"modality":"TEXT","tokenCount":583},
+      {"modality":"IMAGE","tokenCount":320}
+    ],
+    "thoughtsTokenCount":1557
+  }
+}`)
+	out, err := MapGeminiGenerateContentToOpenAIChatCompletionsResponse(in)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	s := string(out)
+	if !containsAll(s, `"reasoning_tokens":1557`, `"image_tokens":320`) {
+		t.Fatalf("completion_tokens_details missing reasoning_tokens or image_tokens: %s", s)
+	}
+	if strings.Contains(s, `"text_tokens"`) {
+		t.Fatalf("text_tokens should not appear in completion_tokens_details: %s", s)
+	}
+}
+
+// TestMapGeminiGenerateContentToOpenAIChatCompletionsResponse_ToolUseTokensFallback verifies
+// the fallback branch (no totalTokenCount) also includes toolUsePromptTokenCount in prompt_tokens.
+func TestMapGeminiGenerateContentToOpenAIChatCompletionsResponse_ToolUseTokensFallback(t *testing.T) {
+	in := []byte(`{
+  "candidates":[{"index":0,"finishReason":"STOP","content":{"role":"model","parts":[{"text":"ok"}]}}],
+  "usageMetadata":{
+    "promptTokenCount":10,
+    "toolUsePromptTokenCount":20,
+    "candidatesTokenCount":60
+  }
+}`)
+	out, err := MapGeminiGenerateContentToOpenAIChatCompletionsResponse(in)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	s := string(out)
+	// prompt=10+20=30, completion=60, total=90
+	if !containsAll(s, `"prompt_tokens":30`, `"completion_tokens":60`, `"total_tokens":90`) {
+		t.Fatalf("toolUsePromptTokenCount not counted in fallback branch: %s", s)
 	}
 }
 

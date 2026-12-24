@@ -186,6 +186,94 @@ func TestGeminiChatRequestToMap(t *testing.T) {
 	require.Equal(t, true, thinkingConfig["includeThoughts"])
 }
 
+// TestDecodePtrFromMapFieldBehavior verifies the conditional-allocation contract of decodePtrFromMapField:
+// absent/null field sets *dst to nil; present field allocates only when *dst is nil, otherwise reuses.
+func TestDecodePtrFromMapFieldBehavior(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil dst allocates on present field", func(t *testing.T) {
+		t.Parallel()
+		m := map[string]any{
+			"thinkingConfig": map[string]any{"thinkingLevel": "high"},
+		}
+		var dst *GeminiThinkingConfig
+		require.NoError(t, decodePtrFromMapField[GeminiThinkingConfig, *GeminiThinkingConfig](m, "thinkingConfig", &dst))
+		require.NotNil(t, dst)
+		require.Equal(t, "high", dst.ThinkingLevel)
+	})
+
+	t.Run("non-nil dst reuses allocation", func(t *testing.T) {
+		t.Parallel()
+		m := map[string]any{
+			"thinkingConfig": map[string]any{"thinkingLevel": "medium"},
+		}
+		existing := &GeminiThinkingConfig{ThinkingLevel: "low"}
+		dst := existing
+		require.NoError(t, decodePtrFromMapField[GeminiThinkingConfig, *GeminiThinkingConfig](m, "thinkingConfig", &dst))
+		require.Same(t, existing, dst, "expected same pointer; non-nil dst must not be replaced")
+		require.Equal(t, "medium", dst.ThinkingLevel)
+	})
+
+	t.Run("absent field sets dst nil", func(t *testing.T) {
+		t.Parallel()
+		m := map[string]any{}
+		dst := &GeminiThinkingConfig{ThinkingLevel: "high"}
+		require.NoError(t, decodePtrFromMapField[GeminiThinkingConfig, *GeminiThinkingConfig](m, "thinkingConfig", &dst))
+		require.Nil(t, dst)
+	})
+
+	t.Run("null field sets dst nil", func(t *testing.T) {
+		t.Parallel()
+		m := map[string]any{"thinkingConfig": nil}
+		dst := &GeminiThinkingConfig{ThinkingLevel: "high"}
+		require.NoError(t, decodePtrFromMapField[GeminiThinkingConfig, *GeminiThinkingConfig](m, "thinkingConfig", &dst))
+		require.Nil(t, dst)
+	})
+
+	t.Run("non-map field returns error", func(t *testing.T) {
+		t.Parallel()
+		m := map[string]any{"thinkingConfig": "not-a-map"}
+		var dst *GeminiThinkingConfig
+		require.Error(t, decodePtrFromMapField[GeminiThinkingConfig, *GeminiThinkingConfig](m, "thinkingConfig", &dst))
+	})
+}
+
+func TestGeminiUsageMetadataWithToolUseTokensRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	input := map[string]any{
+		"promptTokenCount":        float64(10),
+		"candidatesTokenCount":    float64(20),
+		"totalTokenCount":         float64(55),
+		"toolUsePromptTokenCount": float64(25),
+		"toolUsePromptTokensDetails": []any{
+			map[string]any{"modality": "AUDIO", "tokenCount": float64(15)},
+			map[string]any{"modality": "IMAGE", "tokenCount": float64(10)},
+		},
+	}
+
+	var u UsageMetadata
+	require.NoError(t, u.FromMap(input))
+	require.Equal(t, 10, u.PromptTokenCount)
+	require.Equal(t, 25, u.ToolUsePromptTokenCount)
+	require.Len(t, u.ToolUsePromptTokensDetails, 2)
+	require.Equal(t, "AUDIO", u.ToolUsePromptTokensDetails[0].Modality)
+	require.Equal(t, 15, u.ToolUsePromptTokensDetails[0].TokenCount)
+	require.Equal(t, "IMAGE", u.ToolUsePromptTokensDetails[1].Modality)
+	require.Equal(t, 10, u.ToolUsePromptTokensDetails[1].TokenCount)
+
+	got, err := u.ToMap()
+	require.NoError(t, err)
+	require.Equal(t, 25, got["toolUsePromptTokenCount"])
+	toolUseDetails, ok := got["toolUsePromptTokensDetails"].([]any)
+	require.True(t, ok)
+	require.Len(t, toolUseDetails, 2)
+	firstDetail, ok := toolUseDetails[0].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "AUDIO", firstDetail["modality"])
+	require.Equal(t, 15, firstDetail["tokenCount"])
+}
+
 func TestGeminiEmbeddingResponseMapRoundTrip(t *testing.T) {
 	t.Parallel()
 

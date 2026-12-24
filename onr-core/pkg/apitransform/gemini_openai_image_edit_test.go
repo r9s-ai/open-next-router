@@ -168,6 +168,29 @@ func TestMapOpenAIImagesEditsToGemini_Gemini3CarriesImageConfig(t *testing.T) {
 	}
 }
 
+func TestMapOpenAIImagesEditsToGemini_Gemini4CarriesImageConfig(t *testing.T) {
+	req, err := MapOpenAIImagesEditsToGeminiGenerateContentRequest(apitypes.JSONObject{
+		"model":   "gemini-4-neon-image",
+		"prompt":  "make the sky blue",
+		"image":   []any{inlineFile("image/png", "SU1H")},
+		"size":    "16:9",
+		"quality": "hd",
+		"n":       1,
+	})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	if req.GenerationConfig.ImageConfig == nil {
+		t.Fatal("gemini-4 edit lost its imageConfig")
+	}
+	if got := req.GenerationConfig.ImageConfig.AspectRatio; got != "16:9" {
+		t.Fatalf("aspectRatio=%q want 16:9", got)
+	}
+	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "4K" {
+		t.Fatalf("imageSize=%q want 4K", got)
+	}
+}
+
 // Models below 3.0 take no imageConfig, matching the Go adaptor.
 func TestMapOpenAIImagesEditsToGemini_PreGemini3OmitsImageConfig(t *testing.T) {
 	req, err := MapOpenAIImagesEditsToGeminiGenerateContentRequest(apitypes.JSONObject{

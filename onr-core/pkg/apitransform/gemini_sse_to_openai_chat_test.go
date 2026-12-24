@@ -37,6 +37,25 @@ func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_Basic(t *testing.T) {
 // TestTransformGeminiSSEToOpenAIChatCompletionsSSE_TooManyLinesPerEvent verifies that
 // the Gemini transform returns ErrSSETooManyLines when a single event carries more data:
 // lines than MaxSSELinesPerEvent.
+// TestTransformGeminiSSEToOpenAIChatCompletionsSSE_ToolUsePromptTokens verifies that
+// toolUsePromptTokenCount is included in prompt_tokens and not leaked into completion_tokens
+// in the streaming (SSE) path.
+func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_ToolUsePromptTokens(t *testing.T) {
+	// Gemini: prompt=10, toolUsePrompt=25, candidates=50, total=85
+	in := "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]," +
+		"\"usageMetadata\":{\"promptTokenCount\":10,\"toolUsePromptTokenCount\":25,\"candidatesTokenCount\":50,\"totalTokenCount\":85}}\n\n"
+
+	var out bytes.Buffer
+	if err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	s := out.String()
+	// prompt_tokens must be 10+25=35, not 10; completion_tokens must be 50, not 75
+	if !containsAll(s, `"prompt_tokens":35`, `"completion_tokens":50`, `"total_tokens":85`) {
+		t.Fatalf("toolUsePromptTokenCount not counted in SSE prompt_tokens: %s", s)
+	}
+}
+
 func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_TooManyLinesPerEvent(t *testing.T) {
 	orig := dslconfig.MaxSSELinesPerEvent
 	dslconfig.MaxSSELinesPerEvent = 1

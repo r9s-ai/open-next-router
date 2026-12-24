@@ -79,7 +79,8 @@ func MapOpenAIImagesEditsToGeminiGenerateContentRequest(root apitypes.JSONObject
 		return nil, newRequestMappingError(CodeRequestMissingRequiredField, "image",
 			"at least one image is required for image editing")
 	}
-	if err := validateGeminiImageOptions(model, strings.TrimSpace(prompt), size, quality, responseFormat, n); err != nil {
+	kind := ParseGeminiModelKind(model)
+	if err := validateGeminiImageOptions(kind, strings.TrimSpace(prompt), size, quality, responseFormat, n); err != nil {
 		return nil, err
 	}
 
@@ -107,11 +108,11 @@ func MapOpenAIImagesEditsToGeminiGenerateContentRequest(root apitypes.JSONObject
 	if n > 0 {
 		req.GenerationConfig.CandidateCount = n
 	}
-	if geminiImageIsGemini3Model(model) {
+	if kind.IsModern() {
 		req.GenerationConfig.ResponseModalities = []string{"TEXT", "IMAGE"}
 		req.GenerationConfig.ImageConfig = &apitypes.ImageConfig{
 			AspectRatio: geminiImageAspectRatio(size),
-			ImageSize:   geminiImageSize(model, quality),
+			ImageSize:   geminiImageSize(kind, quality),
 		}
 	}
 	return req, nil

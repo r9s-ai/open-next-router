@@ -156,22 +156,47 @@ func geminiPartsToContentAndToolCalls(parts []apitypes.Part) (string, []any) {
 	var b strings.Builder
 	toolCalls := make([]any, 0)
 	for idx, part := range parts {
+		// Thought parts have no OpenAI equivalent; token counts are preserved via completion_tokens_details.reasoning_tokens.
+		if part.Thought {
+			continue
+		}
+		// Server-side toolCall/toolResponse have no OpenAI chat.completions equivalent; skip them silently.
+		if part.ToolCall != nil || part.ToolResponse != nil {
+			continue
+		}
+		// FileData is a request-direction concept (Files API URI); it does not appear in model responses.
+		if part.FileData != nil {
+			continue
+		}
 		if part.Text != "" {
-			b.WriteString(part.Text)
+			_, _ = b.WriteString(part.Text)
+		}
+		if part.ExecutableCode != nil && part.ExecutableCode.Code != "" {
+			lang := strings.ToLower(part.ExecutableCode.Language)
+			_, _ = fmt.Fprintf(&b, "\n```%s\n%s\n```\n", lang, part.ExecutableCode.Code)
+		}
+		if part.CodeExecutionResult != nil && part.CodeExecutionResult.Output != "" {
+			_, _ = b.WriteString(part.CodeExecutionResult.Output)
 		}
 		if part.FunctionCall != nil && strings.TrimSpace(part.FunctionCall.FunctionName) != "" {
+			name := part.FunctionCall.FunctionName
 			args := "{}"
 			if part.FunctionCall.Arguments != nil {
 				if raw, err := json.Marshal(part.FunctionCall.Arguments); err == nil {
 					args = string(raw)
 				}
 			}
+			rawCallID := strings.TrimSpace(part.FunctionCall.ID)
+			if rawCallID == "" {
+				rawCallID = fmt.Sprintf("call_%s_%d", name, idx)
+			}
+			callID := encodeGeminiToolCallID(rawCallID, part.ThoughtSignature)
 			toolCalls = append(toolCalls, apitypes.JSONObject{
 				"index": idx,
-				"id":    fmt.Sprintf("call_%d_%d", idx, time.Now().UnixNano()),
+				"id":    callID,
 				"type":  chatRoleFunction,
 				"function": apitypes.JSONObject{
-					"name":      part.FunctionCall.FunctionName,
+					"name":      name,
 					"arguments": args,
 				},
 			})
@@ -186,7 +211,7 @@ func geminiPartsToContentAndToolCalls(parts []apitypes.Part) (string, []any) {
 			}
 			toolCalls = append(toolCalls, apitypes.JSONObject{
 				"index": idx,
-				"id":    fmt.Sprintf("call_media_%d_%d", idx, time.Now().UnixNano()),
+				"id":    fmt.Sprintf("call_media_%d", idx),
 				"type":  chatRoleFunction,
 				"function": apitypes.JSONObject{
 					"name":      "emit_media",
@@ -202,7 +227,9 @@ func geminiUsageToChatChunkUsage(usage *apitypes.UsageMetadata) apitypes.JSONObj
 	if usage == nil {
 		return nil
 	}
-	promptTokens := usage.PromptTokenCount
+	// toolUsePromptTokenCount is a separate additive input component (not in promptTokenCount);
+	// include it in prompt_tokens to match OpenAI semantics where all input tokens are prompt_tokens.
+	promptTokens := usage.PromptTokenCount + usage.ToolUsePromptTokenCount
 	totalTokens := usage.TotalTokenCount
 	var completionTokens int
 	if totalTokens > 0 {
@@ -215,15 +242,32 @@ func geminiUsageToChatChunkUsage(usage *apitypes.UsageMetadata) apitypes.JSONObj
 		completionTokens = 0
 	}
 	out := apitypes.JSONObject{
-		"prompt_tokens":     usage.PromptTokenCount,
+		"prompt_tokens":     promptTokens,
 		"completion_tokens": completionTokens,
 		"total_tokens":      totalTokens,
 	}
-	out["prompt_tokens_details"] = apitypes.JSONObject{
-		"cached_tokens": usage.CachedContentTokenCount,
+	// prompt_tokens_details: OpenAI breakdown is additive —
+	// cached_tokens + image_tokens + audio_tokens (+ text remainder) = prompt_tokens.
+	// image/audio are NET (non-cached) counts; cached_tokens is the complement.
+	// text_tokens is not a standard chat.completions field; VIDEO has no OpenAI equivalent.
+	promptDetails := apitypes.JSONObject{"cached_tokens": usage.CachedContentTokenCount}
+	if v := modalityTokenCount(usage.PromptTokensDetails, "AUDIO") + modalityTokenCount(usage.ToolUsePromptTokensDetails, "AUDIO") - modalityTokenCount(usage.CacheTokensDetails, "AUDIO"); v > 0 {
+		promptDetails["audio_tokens"] = v
 	}
-	out["completion_tokens_details"] = apitypes.JSONObject{
-		"reasoning_tokens": usage.ThoughtsTokenCount,
+	if v := modalityTokenCount(usage.PromptTokensDetails, "IMAGE") + modalityTokenCount(usage.ToolUsePromptTokensDetails, "IMAGE") - modalityTokenCount(usage.CacheTokensDetails, "IMAGE"); v > 0 {
+		promptDetails["image_tokens"] = v
 	}
+	out["prompt_tokens_details"] = promptDetails
+	// completion_tokens_details: reasoning_tokens, audio_tokens, and image_tokens are included
+	// so callers can identify how many completion tokens were spent on each modality.
+	// text_tokens is not a standard chat.completions field; VIDEO has no OpenAI equivalent.
+	completionDetails := apitypes.JSONObject{"reasoning_tokens": usage.ThoughtsTokenCount}
+	if v := modalityTokenCount(usage.CandidatesTokensDetails, "AUDIO"); v > 0 {
+		completionDetails["audio_tokens"] = v
+	}
+	if v := modalityTokenCount(usage.CandidatesTokensDetails, "IMAGE"); v > 0 {
+		completionDetails["image_tokens"] = v
+	}
+	out["completion_tokens_details"] = completionDetails
 	return out
 }

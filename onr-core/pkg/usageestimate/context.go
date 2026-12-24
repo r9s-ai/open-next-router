@@ -79,10 +79,30 @@ const (
 	EstimateOutput = "estimate_output"
 )
 
+// EstimateContext holds all data extracted from a request or response body for
+// token estimation. The estimation produces:
+//
+//	total = round(textTokens × textMultiplier) + round(Σ weight[item] × count[item])
+//
+// where:
+//   - textTokens is counted from Messages, Tools, and Texts via tiktoken (when
+//     TokenEncoder is set) or the per-character heuristic otherwise.
+//   - textMultiplier is a band-based scalar from the model profile (varies with
+//     context size and counter type).
+//   - weight[item] × count[item] sums OverHeadItems against per-model weights in
+//     ClosedSourceProfile.OverheadWeights.
+//   - On EstimateOutput with an ItemHiddenReasoningBlock present, the total is
+//     further multiplied by ClosedSourceProfile.HiddenReasoningOutputMultiplier.
+//
+// Fields not consulted by the token-counting path: IsStream, MaxTokens,
+// MaxThinkingTokens, ToolChoice.
 type EstimateContext struct {
-	API               string
-	Model             string
-	IsStream          bool
+	API      string
+	Model    string
+	IsStream bool
+	// MaxTokens and MaxThinkingTokens are extracted from the request but not yet
+	// consulted by the token-counting path. Reserved for future use (e.g. capping
+	// output estimates or accounting for thinking-token budgets).
 	MaxTokens         int
 	MaxThinkingTokens int
 	Direction         EstimateDirection
@@ -92,7 +112,7 @@ type EstimateContext struct {
 	TokenEncoder *tiktoken.Tiktoken
 
 	Messages      []EstimateMessage
-	ToolChoice    map[string]string
+	ToolChoice    map[string]string // extracted but not consulted by token-counting
 	Tools         []EstimateTool
 	Texts         []EstimateText
 	OverHeadItems map[OverHeadItemKind]int

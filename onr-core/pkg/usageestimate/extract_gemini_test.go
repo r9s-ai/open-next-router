@@ -164,6 +164,77 @@ func TestExtractGeminiResponse_FullResponse(t *testing.T) {
 	assertOverHead(t, ctx, ItemImageBlock, 1)
 }
 
+func TestExtractGeminiGenerationConfig_ThinkingLevel(t *testing.T) {
+	cases := []struct {
+		level      string
+		wantTokens int
+	}{
+		{"LOW", 1024},
+		{"MEDIUM", 8192},
+		{"HIGH", 24576},
+		{"XHIGH", 32768},
+		{"low", 1024},
+		{"", 0},
+		{"UNKNOWN", 0},
+	}
+	for _, tc := range cases {
+		body := map[string]any{
+			"generationConfig": map[string]any{
+				"thinkingConfig": map[string]any{"thinkingLevel": tc.level},
+			},
+		}
+		ctx := NewEstimateContext("gemini-4-neon", apiGeminiGenerateContent, EstimateInput)
+		extractGeminiRequest(ctx, body)
+		if ctx.MaxThinkingTokens != tc.wantTokens {
+			t.Errorf("level=%q: MaxThinkingTokens=%d want=%d", tc.level, ctx.MaxThinkingTokens, tc.wantTokens)
+		}
+	}
+}
+
+func TestExtractGeminiGenerationConfig_ThinkingBudgetTakesPrecedence(t *testing.T) {
+	body := map[string]any{
+		"generationConfig": map[string]any{
+			"thinkingConfig": map[string]any{
+				"thinkingBudget": float64(512),
+				"thinkingLevel":  "HIGH",
+			},
+		},
+	}
+	ctx := NewEstimateContext("gemini-4-neon", apiGeminiGenerateContent, EstimateInput)
+	extractGeminiRequest(ctx, body)
+	if ctx.MaxThinkingTokens != 512 {
+		t.Errorf("MaxThinkingTokens=%d want=512 (budget should win over level)", ctx.MaxThinkingTokens)
+	}
+}
+
+func TestExtractGeminiRequest_ModernModelSkipsToolsInNoneMode(t *testing.T) {
+	body := mustJSONMap(t, `{
+		"toolConfig": {"functionCallingConfig": {"mode": "NONE"}},
+		"tools": [
+			{"function_declarations": [{"name": "search", "description": "Search the web."}]}
+		]
+	}`)
+
+	cases := []struct {
+		model    string
+		wantSkip bool
+	}{
+		{"gemini-3-flash-preview", true},
+		{"gemini-3-flash", true},
+		{"gemini-4-neon", true},
+		{"gemini-2.5-pro", false},
+		{"gpt-4o", false},
+	}
+	for _, tc := range cases {
+		ctx := NewEstimateContext(tc.model, apiGeminiGenerateContent, EstimateInput)
+		extractGeminiRequest(ctx, body)
+		toolsExtracted := len(ctx.Tools) > 0
+		if toolsExtracted == tc.wantSkip {
+			t.Errorf("model=%q: wantSkip=%v but toolsExtracted=%v", tc.model, tc.wantSkip, toolsExtracted)
+		}
+	}
+}
+
 func TestExtractGeminiRequest_WebSearchOnlyDoesNotAddToolDefinitionOverheads(t *testing.T) {
 	ctx := NewEstimateContext("gemini-2.5-pro", apiGeminiGenerateContent, EstimateInput)
 	extractGeminiRequest(ctx, mustJSONMap(t, `{

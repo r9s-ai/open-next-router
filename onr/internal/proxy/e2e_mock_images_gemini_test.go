@@ -36,8 +36,8 @@ provider "gemini" {
 
   match api = "images.generations" {
     metrics {
-      usage_fact input token path="$.usage.prompt_tokens";
-      usage_fact output token path="$.usage.completion_tokens";
+      usage_fact input token path="$.usage.input_tokens";
+      usage_fact output token path="$.usage.output_tokens";
       usage_fact output.image token path="$.usage.output_tokens_details.image_tokens";
       usage_fact image.generate image source="response" count_path="$.data[*]";
     }

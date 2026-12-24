@@ -3,6 +3,7 @@ package requesttransform
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
@@ -430,18 +431,19 @@ func TestApplyReqMap_StructFirstWrapperModes(t *testing.T) {
 				if !ok {
 					t.Fatalf("contents=%T", root["contents"])
 				}
-				if len(contents) != 4 {
-					t.Fatalf("contents len=%d want=4 contents=%v", len(contents), contents)
+				if len(contents) != 2 {
+					t.Fatalf("contents len=%d want=2 contents=%v", len(contents), contents)
 				}
-				systemMsg := contents[0].(map[string]any)
-				if got, want := systemMsg["role"], "user"; got != want {
-					t.Fatalf("system role=%v want=%v", got, want)
+				// System message must go to system_instruction, not contents.
+				sysInstr, ok := root["system_instruction"].(map[string]any)
+				if !ok {
+					t.Fatalf("system_instruction=%T", root["system_instruction"])
 				}
-				dummyModel := contents[1].(map[string]any)
-				if got, want := dummyModel["role"], "model"; got != want {
-					t.Fatalf("dummy role=%v want=%v", got, want)
+				sysParts, _ := sysInstr["parts"].([]any)
+				if len(sysParts) == 0 {
+					t.Fatalf("system_instruction.parts is empty")
 				}
-				assistantMsg := contents[2].(map[string]any)
+				assistantMsg := contents[0].(map[string]any)
 				if got, want := assistantMsg["role"], "model"; got != want {
 					t.Fatalf("assistant role=%v want=%v", got, want)
 				}
@@ -468,7 +470,7 @@ func TestApplyReqMap_StructFirstWrapperModes(t *testing.T) {
 				if !ok {
 					t.Fatalf("thinkingConfig=%T", generationConfig["thinkingConfig"])
 				}
-				if got, want := thinkingConfig["thinkingLevel"], "high"; got != want {
+				if got, want := thinkingConfig["thinkingLevel"], "HIGH"; got != want {
 					t.Fatalf("thinkingLevel=%v want=%v", got, want)
 				}
 			},
@@ -520,6 +522,65 @@ func TestApplyReqMap_StructFirstWrapperModes(t *testing.T) {
 				t.Fatalf("mapped body is not valid json: %s", string(mappedBody))
 			}
 			tt.assertion(t, root)
+		})
+	}
+}
+
+func TestApplyReqMap_OpenAIChatToGemini_VersionedOptions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		model          string
+		effort         string
+		thinkingLevel  string
+		thinkingBudget int
+		modernFields   bool
+	}{
+		{name: "Gemini 2.5 uses budget", model: "gemini-2.5-pro", effort: "high", thinkingBudget: 24576},
+		{name: "Gemini 3 uses level", model: "gemini-3-pro", effort: "high", thinkingLevel: "HIGH", modernFields: true},
+		{name: "Gemini 4 uses level", model: "gemini-4-neon", effort: "high", thinkingLevel: "HIGH", modernFields: true},
+		{name: "Gemini 4 none uses low", model: "gemini-4-neon", effort: "none", thinkingLevel: "LOW", modernFields: true},
+		{name: "Gemini 4 Neon supports xhigh", model: "gemini-4-neon", effort: "xhigh", thinkingLevel: "XHIGH", modernFields: true},
+		{name: "Gemini 4 Carbon caps xhigh at high", model: "gemini-4-carbon", effort: "xhigh", thinkingLevel: "HIGH", modernFields: true},
+		{name: "future numeric version uses current fields", model: "gemini-5-pro", effort: "high", thinkingLevel: "HIGH", modernFields: true},
+		{name: "unknown version uses legacy fields", model: "gemini-future", effort: "high"},
+		{name: "older version keeps legacy fields", model: "gemini-2.0-flash", effort: "high"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,aGVsbG8=","detail":"high"}}]}],"reasoning_effort":%q,"modalities":["text","image"]}`, tt.model, tt.effort)
+			_, root, err := ApplyReqMap("openai_chat_to_gemini_generate_content", []byte(body), nil, ApplyOptions{})
+			if err != nil {
+				t.Fatalf("ApplyReqMap() error = %v", err)
+			}
+			config, _ := root["generationConfig"].(map[string]any)
+			thinking, hasThinking := config["thinkingConfig"].(map[string]any)
+			if tt.thinkingLevel == "" && tt.thinkingBudget == 0 {
+				if hasThinking {
+					t.Fatalf("unexpected thinkingConfig: %v", thinking)
+				}
+			} else {
+				if !hasThinking {
+					t.Fatalf("missing thinkingConfig: %v", config)
+				}
+				if tt.thinkingLevel != "" && thinking["thinkingLevel"] != tt.thinkingLevel {
+					t.Fatalf("thinkingLevel=%v want=%s", thinking["thinkingLevel"], tt.thinkingLevel)
+				}
+				if tt.thinkingBudget != 0 && mustInt(t, thinking["thinkingBudget"]) != tt.thinkingBudget {
+					t.Fatalf("thinkingBudget=%v want=%d", thinking["thinkingBudget"], tt.thinkingBudget)
+				}
+			}
+			_, hasModalities := config["responseModalities"]
+			if hasModalities != tt.modernFields {
+				t.Fatalf("responseModalities present=%t want=%t", hasModalities, tt.modernFields)
+			}
+			parts := root["contents"].([]any)[0].(map[string]any)["parts"].([]any)
+			_, hasResolution := parts[0].(map[string]any)["mediaResolution"]
+			if hasResolution != tt.modernFields {
+				t.Fatalf("mediaResolution present=%t want=%t", hasResolution, tt.modernFields)
+			}
 		})
 	}
 }

@@ -300,10 +300,10 @@ var claudeModelMaxTokensPrefixes = map[string]int{
 }
 
 var reasoningEffortBudgetMap = map[string]int{
-	"low":    claudeReasoningBudgetLow,
-	"medium": claudeReasoningBudgetMedium,
-	"high":   claudeReasoningBudgetHigh,
-	"xhigh":  claudeReasoningBudgetXHigh,
+	reasoningEffortLow:    claudeReasoningBudgetLow,
+	reasoningEffortMedium: claudeReasoningBudgetMedium,
+	reasoningEffortHigh:   claudeReasoningBudgetHigh,
+	reasoningEffortXHigh:  claudeReasoningBudgetXHigh,
 }
 
 // mapOpenAIChatCompletionsToResponsesRequest requires a non-nil typed OpenAI chat request.
@@ -802,6 +802,7 @@ const (
 	reasoningEffortLow      = "low"
 	reasoningEffortMedium   = "medium"
 	reasoningEffortHigh     = "high"
+	reasoningEffortXHigh    = "xhigh"
 	reasoningEffortNone     = "none"
 	reasoningEffortOff      = "off"
 	reasoningEffortDisabled = "disabled"
@@ -821,6 +822,10 @@ var openAIToGeminiModalities = map[string]string{
 	"video": "VIDEO",
 }
 
+// mapOpenAIChatCompletionsToGeminiGenerateContentRequest maps a parsed Chat request
+// to GenerateContent. A nil req produces an empty request; model is the upstream ID.
+// Handles: system → SystemInstruction, assistant tool_calls → functionCall parts,
+// role=tool → functionResponse parts, tool_choice → ToolConfig, stop → StopSequences.
 func mapOpenAIChatCompletionsToGeminiGenerateContentRequest(req *apitypes.OpenAIChatCompletionsRequest) *apitypes.GeminiGenerateContentRequest {
 	if req == nil {
 		return &apitypes.GeminiGenerateContentRequest{}
@@ -830,7 +835,7 @@ func mapOpenAIChatCompletionsToGeminiGenerateContentRequest(req *apitypes.OpenAI
 	if req.MaxCompletionTokens > 0 {
 		maxOutputTokens = req.MaxCompletionTokens
 	}
-	isGemini3 := isGemini3Model(req.Model)
+	usesModernFields := apitransform.ParseGeminiModelKind(req.Model).IsModern()
 	dst := &apitypes.GeminiGenerateContentRequest{
 		Contents: make([]apitypes.ChatContent, 0, len(req.Messages)),
 		GenerationConfig: apitypes.ChatGenerationConfig{
@@ -844,6 +849,13 @@ func mapOpenAIChatCompletionsToGeminiGenerateContentRequest(req *apitypes.OpenAI
 			dst.GenerationConfig.ResponseMimeType = mimeType
 		}
 		if req.ResponseFormat.JSONSchema != nil {
+			// Schema is forwarded verbatim. OpenAI JSON Schema allows fields that
+			// Gemini's responseSchema (OpenAPI 3.0 subset) does not: $schema, $defs,
+			// additionalProperties, etc. Scrubbing these is not attempted here because
+			// schema structure is arbitrary and silent removal can produce incorrect
+			// schemas. If the schema is incompatible, Gemini will return a 400 that
+			// correctly surfaces the issue. Use DSL json_ops to strip unsupported
+			// fields before they reach this route.
 			dst.GenerationConfig.ResponseSchema = req.ResponseFormat.JSONSchema.Schema
 			dst.GenerationConfig.ResponseMimeType = mimeTypeMap["json_object"]
 		}
@@ -855,36 +867,90 @@ func mapOpenAIChatCompletionsToGeminiGenerateContentRequest(req *apitypes.OpenAI
 	} else if len(req.Functions) > 0 {
 		dst.Tools = []apitypes.ChatTools{{FunctionDeclarations: req.Functions}}
 	}
-	if isGemini3 {
+	if usesModernFields {
 		if modalities := convertModalitiesToGemini(req.Modalities); len(modalities) > 0 {
 			dst.GenerationConfig.ResponseModalities = modalities
 		}
 	}
+	if stopSequences := normalizeStopSequences(req.Stop); len(stopSequences) > 0 {
+		dst.GenerationConfig.StopSequences = stopSequences
+	}
+	if req.ToolChoice != nil {
+		dst.ToolConfig = convertOpenAIToolChoiceToGeminiToolConfig(req.ToolChoice)
+	}
+	// top_k is not mapped: OpenAI Chat Completions has no top_k parameter.
+	// Clients that need top_k should use the native Gemini API or inject it
+	// via DSL generation_config overrides.
+	//
+	// parallel_tool_calls is not mapped: Gemini has no equivalent control.
+	// Gemini always allows multiple functionCall parts in a single response.
+	// See docs/references/known-issues/openai-chat-to-gemini-mapping-gaps.md.
 
-	shouldAddDummyModelMessage := false
+	// Pre-pass: build toolCallID → functionName for role=tool message lookups.
+	toolCallIDToName := buildGeminiToolCallIDMap(req.Messages)
+
+	var systemParts []apitypes.Part
 	for i := range req.Messages {
 		msg := req.Messages[i]
-		content := apitypes.ChatContent{
-			Role:  msg.Role,
-			Parts: buildGeminiPartsFromMessageContent(msg.Content, isGemini3),
-		}
-		if content.Role == roleAssistant {
-			content.Role = "model"
-		}
-		if content.Role == "system" {
-			shouldAddDummyModelMessage = true
-			content.Role = roleUser
-		}
-		dst.Contents = append(dst.Contents, content)
-		if shouldAddDummyModelMessage {
+		switch msg.Role {
+		case "system", "developer":
+			systemParts = append(systemParts, buildGeminiPartsFromMessageContent(msg.Content, usesModernFields)...)
+		case roleAssistant:
+			parts := buildGeminiPartsFromMessageContent(msg.Content, usesModernFields)
+			for _, tc := range msg.ToolCalls {
+				if tc.Function == nil {
+					continue
+				}
+				args := map[string]any{}
+				if rawArgs := strings.TrimSpace(tc.Function.Arguments); rawArgs != "" {
+					var v any
+					if err := json.Unmarshal([]byte(rawArgs), &v); err == nil {
+						if m, ok := v.(map[string]any); ok && m != nil {
+							args = m
+						}
+					}
+				}
+				callID, thoughtSignature := decodeGeminiToolCallID(tc.ID)
+				parts = append(parts, apitypes.Part{
+					FunctionCall: &apitypes.FunctionCall{
+						FunctionName: tc.Function.Name,
+						Arguments:    args,
+						ID:           callID,
+					},
+					ThoughtSignature: thoughtSignature,
+				})
+			}
+			if len(parts) > 0 {
+				dst.Contents = append(dst.Contents, apitypes.ChatContent{Role: "model", Parts: parts})
+			}
+		case "tool":
+			name := toolCallIDToName[msg.ToolCallID]
+			if name == "" {
+				name = msg.Name
+			}
+			// thoughtSignature for this tool response's corresponding functionCall
+			// is recovered from the tool_call_id via decodeGeminiToolCallID. The
+			// response transform (apitransform.encodeGeminiToolCallID) encodes the
+			// signature into the id so it survives the OpenAI round-trip.
 			dst.Contents = append(dst.Contents, apitypes.ChatContent{
-				Role: "model",
-				Parts: []apitypes.Part{
-					{Text: "Okay"},
-				},
+				Role: roleUser,
+				Parts: []apitypes.Part{{
+					FunctionResponse: &apitypes.FunctionResponse{
+						Name:     name,
+						Response: geminiToolResponseFromContent(msg.Content),
+					},
+				}},
 			})
-			shouldAddDummyModelMessage = false
+		default:
+			parts := buildGeminiPartsFromMessageContent(msg.Content, usesModernFields)
+			if len(parts) > 0 {
+				dst.Contents = append(dst.Contents, apitypes.ChatContent{Role: roleUser, Parts: parts})
+			}
 		}
+	}
+
+	if len(systemParts) > 0 {
+		dst.SystemInstruction = &apitypes.ChatContent{Parts: systemParts}
 	}
 
 	if strings.TrimSpace(req.ReasoningEffort) != "" {
@@ -892,6 +958,83 @@ func mapOpenAIChatCompletionsToGeminiGenerateContentRequest(req *apitypes.OpenAI
 	}
 
 	return dst
+}
+
+// decodeGeminiToolCallID splits a tool call id that may have been encoded by the
+// response transform (apitransform.encodeGeminiToolCallID) back into the original
+// functionCall id and the thoughtSignature (which is empty for older responses that
+// predate this encoding). '|' is the separator; it is not a valid base64 character
+// so it cannot appear in a thoughtSignature value.
+func decodeGeminiToolCallID(encoded string) (id, thoughtSignature string) {
+	if idx := strings.IndexByte(encoded, '|'); idx >= 0 {
+		return encoded[:idx], encoded[idx+1:]
+	}
+	return encoded, ""
+}
+
+// buildGeminiToolCallIDMap builds a toolCallID → functionName lookup from all
+// assistant messages' tool_calls for use when mapping role=tool messages.
+func buildGeminiToolCallIDMap(messages []apitypes.OpenAIChatMessage) map[string]string {
+	out := make(map[string]string)
+	for _, msg := range messages {
+		for _, tc := range msg.ToolCalls {
+			if tc.ID != "" && tc.Function != nil && tc.Function.Name != "" {
+				out[tc.ID] = tc.Function.Name
+			}
+		}
+	}
+	return out
+}
+
+// convertOpenAIToolChoiceToGeminiToolConfig maps an OpenAI tool_choice value to a Gemini
+// ToolConfig. Returns nil when the choice has no Gemini equivalent.
+func convertOpenAIToolChoiceToGeminiToolConfig(choice *apitypes.OpenAIChatToolChoice) *apitypes.ToolConfig {
+	if choice == nil {
+		return nil
+	}
+	var cfg apitypes.FunctionCallingConfig
+	if choice.Function != nil {
+		cfg.Mode = "ANY"
+		if name := strings.TrimSpace(choice.Function.Function.Name); name != "" {
+			cfg.AllowedFunctionNames = []string{name}
+		}
+	} else {
+		geminiMode, ok := openAIToolChoiceModeToGemini[strings.ToLower(strings.TrimSpace(choice.Mode))]
+		if !ok {
+			return nil
+		}
+		cfg.Mode = geminiMode
+	}
+	return &apitypes.ToolConfig{FunctionCallingConfig: &cfg}
+}
+
+// geminiToolResponseFromContent extracts a tool result for a Gemini functionResponse part.
+// JSON object content is decoded directly; plain text is wrapped as {"output": text}.
+func geminiToolResponseFromContent(content *apitypes.OpenAIChatMessageContent) any {
+	if content == nil {
+		return map[string]any{}
+	}
+	var text string
+	if content.Text != nil {
+		text = *content.Text
+	} else {
+		var sb strings.Builder
+		for _, p := range content.Parts {
+			_, _ = sb.WriteString(p.Text)
+		}
+		text = sb.String()
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return map[string]any{}
+	}
+	var v any
+	if err := json.Unmarshal([]byte(text), &v); err == nil {
+		if m, ok := v.(map[string]any); ok {
+			return m
+		}
+	}
+	return map[string]any{"output": text}
 }
 
 func convertOpenAIChatToolsToGeminiFunctions(tools []apitypes.OpenAIChatTool) []apitypes.OpenAIFunctionDefinition {
@@ -909,7 +1052,9 @@ func convertOpenAIChatToolsToGeminiFunctions(tools []apitypes.OpenAIChatTool) []
 	return functions
 }
 
-func buildGeminiPartsFromMessageContent(content *apitypes.OpenAIChatMessageContent, isGemini3 bool) []apitypes.Part {
+// buildGeminiPartsFromMessageContent converts text and inline images. content may
+// be nil; usesModernFields controls per-part media resolution for Gemini 3+.
+func buildGeminiPartsFromMessageContent(content *apitypes.OpenAIChatMessageContent, usesModernFields bool) []apitypes.Part {
 	if content == nil {
 		return nil
 	}
@@ -938,10 +1083,46 @@ func buildGeminiPartsFromMessageContent(content *apitypes.OpenAIChatMessageConte
 				continue
 			}
 			geminiPart := apitypes.Part{InlineData: inlineData}
-			if isGemini3 {
+			if usesModernFields {
 				geminiPart.MediaResolution = convertDetailToMediaResolution(part.ImageURL.Detail)
 			}
 			parts = append(parts, geminiPart)
+		case "input_audio":
+			if part.InputAudio == nil || strings.TrimSpace(part.InputAudio.Data) == "" {
+				continue
+			}
+			mimeType := "audio/wav"
+			if f := strings.ToLower(strings.TrimSpace(part.InputAudio.Format)); f != "" {
+				mimeType = "audio/" + f
+			}
+			parts = append(parts, apitypes.Part{InlineData: &apitypes.InlineData{
+				MimeType: mimeType,
+				Data:     part.InputAudio.Data,
+			}})
+		case "file":
+			// file_id references OpenAI's Files API which is a separate system from
+			// Gemini's Files API; file IDs cannot be cross-referenced, so skip.
+			// See docs/references/known-issues/openai-chat-to-gemini-mapping-gaps.md.
+			if part.File == nil || part.File.FileID != "" {
+				continue
+			}
+			rawData := strings.TrimSpace(part.File.FileData)
+			if rawData == "" {
+				continue
+			}
+			var inlineData *apitypes.InlineData
+			if strings.HasPrefix(rawData, "data:") {
+				// Data URL: reuse existing parser to extract MIME type and base64 data.
+				inlineData, _ = dataURLToInlineData(rawData)
+			} else {
+				// Raw base64: derive MIME type from filename extension.
+				if mimeType := mimeTypeFromFilename(part.File.Filename); mimeType != "" {
+					inlineData = &apitypes.InlineData{MimeType: mimeType, Data: rawData}
+				}
+			}
+			if inlineData != nil {
+				parts = append(parts, apitypes.Part{InlineData: inlineData})
+			}
 		}
 	}
 	return parts
@@ -971,44 +1152,127 @@ func dataURLToInlineData(value string) (*apitypes.InlineData, bool) {
 	}, true
 }
 
+// fileExtMimeTypes maps lowercase file extensions (including the leading dot) to
+// MIME types accepted by Gemini inlineData (documents, images, audio, video).
+var fileExtMimeTypes = map[string]string{
+	".pdf":  "application/pdf",
+	".txt":  "text/plain",
+	".html": "text/html",
+	".htm":  "text/html",
+	".css":  "text/css",
+	".js":   "text/javascript",
+	".ts":   "text/x-typescript",
+	".csv":  "text/csv",
+	".md":   "text/markdown",
+	".py":   "text/x-python",
+	".json": "application/json",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".png":  "image/png",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".heic": "image/heic",
+	".heif": "image/heif",
+	".wav":  "audio/wav",
+	".mp3":  "audio/mpeg",
+	".aiff": "audio/aiff",
+	".aif":  "audio/aiff",
+	".aac":  "audio/aac",
+	".ogg":  "audio/ogg",
+	".flac": "audio/flac",
+	".mp4":  "video/mp4",
+	".mpeg": "video/mpeg",
+	".mpg":  "video/mpeg",
+	".mov":  "video/quicktime",
+	".avi":  "video/avi",
+	".flv":  "video/x-flv",
+	".webm": "video/webm",
+	".wmv":  "video/wmv",
+	".3gpp": "video/3gpp",
+	".3gp":  "video/3gpp",
+}
+
+// allowedReqMapModes is the set of recognised req_map mode values.
+var allowedReqMapModes = map[string]struct{}{
+	"openai_chat_to_openai_responses":                {},
+	"openai_chat_to_anthropic_messages":              {},
+	"openai_chat_to_gemini_generate_content":         {},
+	"openai_images_to_gemini_generate_content":       {},
+	"openai_images_to_minimax_image":                 {},
+	"openai_images_to_qwen_image":                    {},
+	"openai_images_edits_to_gemini_generate_content": {},
+	"openai_videos_to_ppio":                          {},
+	"openai_videos_to_seedance":                      {},
+	"openai_videos_to_minimax_video":                 {},
+	"anthropic_to_openai_chat":                       {},
+	"gemini_to_openai_chat":                          {},
+}
+
+// mimeTypeFromFilename returns the MIME type for file extensions that Gemini
+// inlineData accepts (documents, images, audio, video). Returns "" for
+// unrecognised extensions so the caller can skip the part.
+func mimeTypeFromFilename(filename string) string {
+	dot := strings.LastIndex(filename, ".")
+	if dot < 0 {
+		return ""
+	}
+	return fileExtMimeTypes[strings.ToLower(filename[dot:])]
+}
+
+// convertReasoningEffortToGeminiThinkingConfig maps a nonempty OpenAI effort to
+// the thinking field supported by the upstream model ID. Unknown IDs use levels.
 func convertReasoningEffortToGeminiThinkingConfig(reasoningEffort string, model string) *apitypes.GeminiThinkingConfig {
-	if isGemini3Model(model) {
-		thinkingLevel := reasoningEffortMedium
+	kind := apitransform.ParseGeminiModelKind(model)
+	if kind.IsModern() {
+		thinkingLevel := "MEDIUM"
 		switch reasoningEffort {
 		case reasoningEffortLow:
-			thinkingLevel = reasoningEffortLow
+			thinkingLevel = "LOW"
 		case reasoningEffortMedium:
-			thinkingLevel = reasoningEffortMedium
+			thinkingLevel = "MEDIUM"
 		case reasoningEffortHigh:
-			thinkingLevel = reasoningEffortHigh
+			thinkingLevel = "HIGH"
 		case reasoningEffortNone, reasoningEffortDisabled, reasoningEffortOff:
-			thinkingLevel = reasoningEffortNone
+			// Gemini 3+ cannot disable thinking; low is the closest supported level.
+			thinkingLevel = "LOW"
+		case reasoningEffortXHigh:
+			thinkingLevel = "HIGH"
+			if kind.Major() >= 4 && (strings.Contains(model, "-neon") || strings.Contains(model, "-hydrogen")) {
+				thinkingLevel = "XHIGH"
+			}
 		}
 		return &apitypes.GeminiThinkingConfig{ThinkingLevel: thinkingLevel}
 	}
-	if isGemini25Model(model) {
+	// gemini-2.5+ uses thinkingBudget; earlier 2.x (e.g. gemini-2.0-flash) do not
+	// support thinking and are either shut down or never offered the parameter.
+	if kind.Major() == 2 && kind.Minor() >= 5 {
 		budget := 8192
-		switch reasoningEffort {
-		case reasoningEffortLow:
-			budget = 1024
-		case reasoningEffortMedium:
-			budget = 8192
-		case reasoningEffortHigh:
-			budget = 24576
-		case reasoningEffortNone, reasoningEffortDisabled, reasoningEffortOff:
-			budget = 0
+		if b, ok := gemini25ThinkingBudgetMap[reasoningEffort]; ok {
+			budget = b
 		}
 		return &apitypes.GeminiThinkingConfig{ThinkingBudget: &budget}
 	}
 	return nil
 }
 
-func isGemini3Model(model string) bool {
-	return strings.HasPrefix(model, "gemini-3")
+// gemini25ThinkingBudgetMap maps OpenAI reasoning_effort values to Gemini 2.5
+// thinkingBudget token counts. Missing keys leave the budget at the default (8192).
+// The LOW/MEDIUM/HIGH numeric values must match thinkingLevelBudgets in usageestimate.
+var gemini25ThinkingBudgetMap = map[string]int{
+	reasoningEffortLow:      1024,
+	reasoningEffortMedium:   8192,
+	reasoningEffortHigh:     24576,
+	reasoningEffortNone:     0,
+	reasoningEffortDisabled: 0,
+	reasoningEffortOff:      0,
 }
 
-func isGemini25Model(model string) bool {
-	return strings.HasPrefix(model, "gemini-2.5")
+// openAIToolChoiceModeToGemini maps OpenAI tool_choice mode strings to their
+// Gemini FunctionCallingConfig equivalents.
+var openAIToolChoiceModeToGemini = map[string]string{
+	"none":     "NONE",
+	"auto":     "AUTO",
+	"required": "ANY",
 }
 
 var detailToMediaResolution = map[string]string{
@@ -1091,16 +1355,7 @@ func mapGeminiGenerateContentRequestToOpenAIChatCompletions(req *apitypes.Gemini
 }
 
 func parseReqMapInputObject(mode string, raw []byte) (apitypes.JSONObject, error) {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "openai_chat_to_openai_responses", "openai_chat_to_anthropic_messages", "openai_chat_to_gemini_generate_content":
-	case "openai_images_to_gemini_generate_content", "openai_images_to_minimax_image", "openai_images_to_qwen_image":
-	case "openai_images_edits_to_gemini_generate_content":
-	case "openai_videos_to_ppio":
-	case "openai_videos_to_seedance":
-	case "openai_videos_to_minimax_video":
-	case "anthropic_to_openai_chat":
-	case "gemini_to_openai_chat":
-	default:
+	if _, ok := allowedReqMapModes[strings.ToLower(strings.TrimSpace(mode))]; !ok {
 		return nil, fmt.Errorf("unsupported req_map mode %q", mode)
 	}
 	var obj any
