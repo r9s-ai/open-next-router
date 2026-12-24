@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"time"
@@ -82,6 +83,10 @@ type geminiSSEToChatState struct {
 	chatID  string
 	created int64
 	model   string
+	// candNextIdx maps candidate index → next tool_calls index to assign.
+	// Persisted across SSE events so parallel calls in separate events get
+	// distinct, incrementing indices within each candidate's choice slot.
+	candNextIdx map[int]int
 }
 
 func (s *geminiSSEToChatState) handlePayload(payload []byte) error {
@@ -100,7 +105,12 @@ func (s *geminiSSEToChatState) handlePayload(payload []byte) error {
 				if idx < 0 {
 					idx = i
 				}
-				content, toolCalls := geminiPartsToContentAndToolCalls(cand.Content.Parts)
+				if s.candNextIdx == nil {
+					s.candNextIdx = make(map[int]int)
+				}
+				nextIdx := s.candNextIdx[idx]
+				content, toolCalls := geminiPartsToContentAndToolCalls(cand.Content.Parts, &nextIdx)
+				s.candNextIdx[idx] = nextIdx
 				delta := apitypes.JSONObject{
 					"role": openAIRoleAssistant,
 				}
@@ -152,10 +162,15 @@ func (s *geminiSSEToChatState) emitDone() error {
 	return nil
 }
 
-func geminiPartsToContentAndToolCalls(parts []apitypes.Part) (string, []any) {
+// geminiPartsToContentAndToolCalls converts Gemini response parts to an OpenAI text
+// content string and tool_calls slice. nextToolCallIdx is the per-candidate counter
+// carried across SSE events so that parallel calls in separate events get distinct,
+// incrementing indices. Gemini 2.0+ always provides a unique id on each functionCall
+// part; when absent (older models), a random id is generated.
+func geminiPartsToContentAndToolCalls(parts []apitypes.Part, nextToolCallIdx *int) (string, []any) {
 	var b strings.Builder
 	toolCalls := make([]any, 0)
-	for idx, part := range parts {
+	for _, part := range parts {
 		// Thought parts have no OpenAI equivalent; token counts are preserved via completion_tokens_details.reasoning_tokens.
 		if part.Thought {
 			continue
@@ -188,11 +203,11 @@ func geminiPartsToContentAndToolCalls(parts []apitypes.Part) (string, []any) {
 			}
 			rawCallID := strings.TrimSpace(part.FunctionCall.ID)
 			if rawCallID == "" {
-				rawCallID = fmt.Sprintf("call_%s_%d", name, idx)
+				rawCallID = fmt.Sprintf("call_%s_%016x", name, rand.Uint64())
 			}
 			callID := encodeGeminiToolCallID(rawCallID, part.ThoughtSignature)
 			toolCalls = append(toolCalls, apitypes.JSONObject{
-				"index": idx,
+				"index": *nextToolCallIdx,
 				"id":    callID,
 				"type":  chatRoleFunction,
 				"function": apitypes.JSONObject{
@@ -200,6 +215,7 @@ func geminiPartsToContentAndToolCalls(parts []apitypes.Part) (string, []any) {
 					"arguments": args,
 				},
 			})
+			*nextToolCallIdx++
 		}
 		if part.InlineData != nil {
 			args, err := json.Marshal(apitypes.JSONObject{
@@ -209,15 +225,17 @@ func geminiPartsToContentAndToolCalls(parts []apitypes.Part) (string, []any) {
 			if err != nil {
 				continue
 			}
+			mediaID := fmt.Sprintf("call_media_%016x", rand.Uint64())
 			toolCalls = append(toolCalls, apitypes.JSONObject{
-				"index": idx,
-				"id":    fmt.Sprintf("call_media_%d", idx),
+				"index": *nextToolCallIdx,
+				"id":    mediaID,
 				"type":  chatRoleFunction,
 				"function": apitypes.JSONObject{
 					"name":      "emit_media",
 					"arguments": string(args),
 				},
 			})
+			*nextToolCallIdx++
 		}
 	}
 	return b.String(), toolCalls

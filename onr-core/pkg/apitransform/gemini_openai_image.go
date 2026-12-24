@@ -56,6 +56,14 @@ type GeminiModelKind struct {
 	major    int  // major version; 0 when unparseable
 	minor    int  // minor version; 0 when absent or unparseable
 	isLite   bool // true when the name contains -lite
+	isPro    bool // true when the name contains -pro (pro variants have restricted thinking levels)
+}
+
+// geminiCodenameMajors maps pure-codename Gemini variants (no numeric version prefix)
+// to their implied major version. Used when strconv.Atoi fails on the version token,
+// e.g. "gemini-helium" where the suffix is just the codename.
+var geminiCodenameMajors = map[string]int{
+	"helium": 4,
 }
 
 // ParseGeminiModelKind parses model (compared case-insensitively) into a
@@ -65,9 +73,14 @@ type GeminiModelKind struct {
 // then split on the first "." only — only the "major.minor" format is recognised.
 // A three-part version like "3.1.1" yields major=3, minor=0 because Atoi("1.1")
 // fails; the patch component is silently ignored and minor falls back to 0.
+// Pure codenames (e.g. "gemini-helium") are resolved via geminiCodenameMajors;
+// unrecognised names leave major=0 and IsModern()=false.
 func ParseGeminiModelKind(model string) GeminiModelKind {
 	lower := strings.ToLower(model)
-	k := GeminiModelKind{isLite: strings.Contains(lower, "-lite")}
+	k := GeminiModelKind{
+		isLite: strings.Contains(lower, "-lite"),
+		isPro:  strings.Contains(lower, "-pro"),
+	}
 	geminiSuffix, ok := strings.CutPrefix(lower, "gemini-nano-banana-")
 	if !ok {
 		geminiSuffix, ok = strings.CutPrefix(lower, "gemini-")
@@ -78,6 +91,9 @@ func ParseGeminiModelKind(model string) GeminiModelKind {
 		majorText, minorText, _ := strings.Cut(versionToken, ".")
 		k.major, _ = strconv.Atoi(majorText)
 		k.minor, _ = strconv.Atoi(minorText)
+		if k.major == 0 {
+			k.major = geminiCodenameMajors[majorText]
+		}
 	}
 	return k
 }
@@ -94,6 +110,10 @@ func (k GeminiModelKind) Major() int { return k.major }
 // Minor returns the parsed minor version number, or 0 when absent or unparseable.
 func (k GeminiModelKind) Minor() int { return k.minor }
 
+// IsPro reports whether the model name contains -pro. Pro variants of modern Gemini
+// models only support LOW and HIGH thinking levels (not MEDIUM).
+func (k GeminiModelKind) IsPro() bool { return k.isPro }
+
 // IsModern reports whether the model is a confirmed modern Gemini (major >= 3,
 // covering gemini-3+ and nano-banana-3+). Returns false for non-gemini and
 // unparseable IDs (major == 0).
@@ -101,10 +121,16 @@ func (k GeminiModelKind) IsModern() bool {
 	return k.major >= 3
 }
 
-// supports4K reports whether the model can produce 4K images. All modern
-// Gemini image models support 4K except lite variants (capped at 1K).
+// supports4K reports whether the model can produce 4K images.
+// Only Gemini 4+ non-lite variants support 4K; Gemini 3 non-lite is capped at 2K.
 func (k GeminiModelKind) supports4K() bool {
-	return k.IsModern() && !k.isLite
+	return k.major >= 4 && !k.isLite
+}
+
+// supports2K reports whether the model can produce 2K images.
+// Gemini 3 non-lite variants support 2K but not 4K; lite variants are capped at 1K.
+func (k GeminiModelKind) supports2K() bool {
+	return k.major == 3 && !k.isLite
 }
 
 // geminiImageNormalizeSize lowercases, trims and removes spaces from an OpenAI
@@ -178,8 +204,12 @@ func validateGeminiImageOptions(kind GeminiModelKind, prompt, size, quality, res
 }
 
 // geminiImageSize maps OpenAI quality to a Gemini image size using the
-// pre-parsed kind: hd -> 4K for models that support it, hd -> 2K otherwise,
-// any other quality -> 1K.
+// pre-parsed kind. The OpenAI quality enum has only two values (standard and hd),
+// so the mapping selects the highest tier the model supports for hd:
+//   - hd + Gemini 4+ non-lite → 4K
+//   - hd + Gemini 3 non-lite  → 2K (Gemini 3 is capped at 2K by the API)
+//   - hd + lite               → 1K (lite variants are capped at 1K by the API)
+//   - standard (or any other) → 1K
 //
 // Nano-banana 3 supports 8K, but we cap at 4K for hd because the OpenAI
 // quality enum has no higher tier; 4K is a reasonable default.
@@ -188,7 +218,9 @@ func geminiImageSize(kind GeminiModelKind, quality string) string {
 		if kind.supports4K() {
 			return "4K"
 		}
-		return "2K"
+		if kind.supports2K() {
+			return "2K"
+		}
 	}
 	return "1K"
 }

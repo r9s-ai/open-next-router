@@ -543,6 +543,8 @@ func TestApplyReqMap_OpenAIChatToGemini_VersionedOptions(t *testing.T) {
 		{name: "Gemini 4 none uses low", model: "gemini-4-neon", effort: "none", thinkingLevel: "LOW", modernFields: true},
 		{name: "Gemini 4 Neon supports xhigh", model: "gemini-4-neon", effort: "xhigh", thinkingLevel: "XHIGH", modernFields: true},
 		{name: "Gemini 4 Carbon caps xhigh at high", model: "gemini-4-carbon", effort: "xhigh", thinkingLevel: "HIGH", modernFields: true},
+		{name: "Gemini 3 Pro clamps medium to high", model: "gemini-3-pro-preview", effort: "medium", thinkingLevel: "HIGH", modernFields: true},
+		{name: "Gemini helium codename supports xhigh", model: "gemini-helium", effort: "xhigh", thinkingLevel: "XHIGH", modernFields: true},
 		{name: "future numeric version uses current fields", model: "gemini-5-pro", effort: "high", thinkingLevel: "HIGH", modernFields: true},
 		{name: "unknown version uses legacy fields", model: "gemini-future", effort: "high"},
 		{name: "older version keeps legacy fields", model: "gemini-2.0-flash", effort: "high"},
@@ -582,6 +584,70 @@ func TestApplyReqMap_OpenAIChatToGemini_VersionedOptions(t *testing.T) {
 				t.Fatalf("mediaResolution present=%t want=%t", hasResolution, tt.modernFields)
 			}
 		})
+	}
+}
+
+// TestApplyReqMap_OpenAIChatToGemini_ParallelToolResults checks that:
+//   - parallel role=tool messages are merged into a single user turn (not separate turns)
+//   - each functionResponse carries the ID decoded from tool_call_id
+//   - the ID is omitted when tool_call_id has no Gemini ID component (plain name)
+func TestApplyReqMap_OpenAIChatToGemini_ParallelToolResults(t *testing.T) {
+	t.Parallel()
+
+	body := []byte(`{
+		"model": "gemini-3-pro",
+		"messages": [
+			{"role": "user", "content": "What is the weather in Boston and Paris?"},
+			{"role": "assistant", "content": null, "tool_calls": [
+				{"id": "call_abc123", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Boston\"}"}},
+				{"id": "call_def456", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Paris\"}"}}
+			]},
+			{"role": "tool", "tool_call_id": "call_abc123", "name": "get_weather", "content": "sunny"},
+			{"role": "tool", "tool_call_id": "call_def456", "name": "get_weather", "content": "rainy"}
+		]
+	}`)
+
+	_, root, err := ApplyReqMap("openai_chat_to_gemini_generate_content", body, nil, ApplyOptions{})
+	if err != nil {
+		t.Fatalf("ApplyReqMap() error = %v", err)
+	}
+
+	contents, ok := root["contents"].([]any)
+	if !ok {
+		t.Fatalf("contents=%T", root["contents"])
+	}
+	// Expect: user turn, model turn (tool_calls), user turn (both tool results merged).
+	if len(contents) != 3 {
+		t.Fatalf("contents len=%d want=3 (user, model, merged-tool-results); contents=%v", len(contents), contents)
+	}
+
+	toolTurn, ok := contents[2].(map[string]any)
+	if !ok {
+		t.Fatalf("tool turn type=%T", contents[2])
+	}
+	if got := toolTurn["role"]; got != "user" {
+		t.Fatalf("tool turn role=%v want=user", got)
+	}
+	parts, ok := toolTurn["parts"].([]any)
+	if !ok || len(parts) != 2 {
+		t.Fatalf("tool turn parts len=%d want=2; parts=%v", len(parts), toolTurn["parts"])
+	}
+
+	for i, wantID := range []string{"call_abc123", "call_def456"} {
+		p, ok := parts[i].(map[string]any)
+		if !ok {
+			t.Fatalf("part[%d] type=%T", i, parts[i])
+		}
+		fr, ok := p["functionResponse"].(map[string]any)
+		if !ok {
+			t.Fatalf("part[%d].functionResponse=%T", i, p["functionResponse"])
+		}
+		if got := fr["id"]; got != wantID {
+			t.Fatalf("part[%d].functionResponse.id=%v want=%v", i, got, wantID)
+		}
+		if fr["name"] == "" || fr["name"] == nil {
+			t.Fatalf("part[%d].functionResponse.name is empty", i)
+		}
 	}
 }
 

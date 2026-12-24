@@ -452,9 +452,12 @@ func (f *FunctionCall) ToMap() (map[string]any, error) {
 }
 
 // FunctionResponse carries a function result back to the model in a user-role Part.
+// ID must match the FunctionCall.ID when the call carried one; omit for calls without IDs.
 type FunctionResponse struct {
 	Name     string `json:"name"`
 	Response any    `json:"response"`
+	// ID matches the FunctionCall.ID from the corresponding model turn.
+	ID string `json:"id,omitempty"`
 }
 
 func (f *FunctionResponse) FromMap(m map[string]any) error {
@@ -464,6 +467,7 @@ func (f *FunctionResponse) FromMap(m map[string]any) error {
 		return err
 	}
 	f.Response, _ = mapValue(m, "response")
+	f.ID, _ = stringValue(m, "id")
 	return nil
 }
 
@@ -471,6 +475,9 @@ func (f *FunctionResponse) ToMap() (map[string]any, error) {
 	out := map[string]any{"name": f.Name}
 	if f.Response != nil {
 		out["response"] = f.Response
+	}
+	if f.ID != "" {
+		out["id"] = f.ID
 	}
 	return out, nil
 }

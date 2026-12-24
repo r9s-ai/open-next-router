@@ -928,19 +928,26 @@ func mapOpenAIChatCompletionsToGeminiGenerateContentRequest(req *apitypes.OpenAI
 			if name == "" {
 				name = msg.Name
 			}
-			// thoughtSignature for this tool response's corresponding functionCall
-			// is recovered from the tool_call_id via decodeGeminiToolCallID. The
-			// response transform (apitransform.encodeGeminiToolCallID) encodes the
-			// signature into the id so it survives the OpenAI round-trip.
-			dst.Contents = append(dst.Contents, apitypes.ChatContent{
-				Role: roleUser,
-				Parts: []apitypes.Part{{
-					FunctionResponse: &apitypes.FunctionResponse{
-						Name:     name,
-						Response: geminiToolResponseFromContent(msg.Content),
-					},
-				}},
-			})
+			// Decode the encoded tool_call_id back to the original Gemini functionCall
+			// id (and discard the thoughtSignature, which belongs to the call side).
+			callID, _ := decodeGeminiToolCallID(msg.ToolCallID)
+			part := apitypes.Part{
+				FunctionResponse: &apitypes.FunctionResponse{
+					Name:     name,
+					Response: geminiToolResponseFromContent(msg.Content),
+					ID:       callID,
+				},
+			}
+			// Parallel tool results must arrive as parts of a single user turn.
+			// Merge into the previous turn when it already holds only functionResponse parts.
+			if n := len(dst.Contents); n > 0 && isAllFunctionResponseTurn(dst.Contents[n-1]) {
+				dst.Contents[n-1].Parts = append(dst.Contents[n-1].Parts, part)
+			} else {
+				dst.Contents = append(dst.Contents, apitypes.ChatContent{
+					Role:  roleUser,
+					Parts: []apitypes.Part{part},
+				})
+			}
 		default:
 			parts := buildGeminiPartsFromMessageContent(msg.Content, usesModernFields)
 			if len(parts) > 0 {
@@ -1006,6 +1013,23 @@ func convertOpenAIToolChoiceToGeminiToolConfig(choice *apitypes.OpenAIChatToolCh
 		cfg.Mode = geminiMode
 	}
 	return &apitypes.ToolConfig{FunctionCallingConfig: &cfg}
+}
+
+// isAllFunctionResponseTurn reports whether c is a user turn where every part has a
+// non-nil FunctionResponse (Gemini Part is a discriminated union, so a part with
+// FunctionResponse set is a function-response part). Used to decide whether a new
+// tool result should be merged into the existing turn rather than starting a new one
+// (parallel tool calls).
+func isAllFunctionResponseTurn(c apitypes.ChatContent) bool {
+	if c.Role != roleUser || len(c.Parts) == 0 {
+		return false
+	}
+	for _, p := range c.Parts {
+		if p.FunctionResponse == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // geminiToolResponseFromContent extracts a tool result for a Gemini functionResponse part.
@@ -1237,9 +1261,15 @@ func convertReasoningEffortToGeminiThinkingConfig(reasoningEffort string, model 
 			thinkingLevel = "LOW"
 		case reasoningEffortXHigh:
 			thinkingLevel = "HIGH"
-			if kind.Major() >= 4 && (strings.Contains(model, "-neon") || strings.Contains(model, "-hydrogen")) {
+			lowerModel := strings.ToLower(model)
+			if kind.Major() >= 4 && (strings.Contains(lowerModel, "-neon") || strings.Contains(lowerModel, "-hydrogen") || strings.Contains(lowerModel, "-helium")) {
 				thinkingLevel = "XHIGH"
 			}
+		}
+		// Pro variants (e.g. gemini-3-pro-preview) only support LOW and HIGH; MEDIUM is
+		// not a valid level. Round up to HIGH so the caller gets the nearest valid level.
+		if kind.IsPro() && thinkingLevel == "MEDIUM" {
+			thinkingLevel = "HIGH"
 		}
 		return &apitypes.GeminiThinkingConfig{ThinkingLevel: thinkingLevel}
 	}

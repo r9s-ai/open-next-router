@@ -159,9 +159,9 @@ func TestMapOpenAIImagesEditsToGemini_Gemini3CarriesImageConfig(t *testing.T) {
 	if got := req.GenerationConfig.ImageConfig.AspectRatio; got != "16:9" {
 		t.Fatalf("aspectRatio=%q want 16:9", got)
 	}
-	// gemini-3-pro-image is the 4K-capable model, so hd resolves to 4K.
-	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "4K" {
-		t.Fatalf("imageSize=%q want 4K", got)
+	// gemini-3-pro-image is capped at 2K; hd resolves to 2K.
+	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "2K" {
+		t.Fatalf("imageSize=%q want 2K", got)
 	}
 	if got := req.GenerationConfig.CandidateCount; got != 1 {
 		t.Fatalf("candidateCount=%d want 1", got)

@@ -113,8 +113,8 @@ func TestE2EMock_ImagesGenerations_Gemini(t *testing.T) {
 	if imageConfig["aspectRatio"] != "16:9" {
 		t.Fatalf("aspectRatio got %v want 16:9 (body=%#v)", imageConfig["aspectRatio"], gotUpstreamBody)
 	}
-	if imageConfig["imageSize"] != "4K" {
-		t.Fatalf("imageSize got %v want 4K", imageConfig["imageSize"])
+	if imageConfig["imageSize"] != "2K" {
+		t.Fatalf("imageSize got %v want 2K", imageConfig["imageSize"])
 	}
 
 	// 响应侧:inlineData 还原成 OpenAI images 形状。

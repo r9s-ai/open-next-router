@@ -18,10 +18,10 @@ func TestParseGeminiModelKind(t *testing.T) {
 		supports4K bool
 	}{
 		// Standard versioned models
-		{"gemini-3-flash", true, 3, 0, true, true},
-		{"gemini-3-pro", true, 3, 0, true, true},
-		{"gemini-3.0-flash", true, 3, 0, true, true},
-		{"gemini-3.1-flash", true, 3, 1, true, true},
+		{"gemini-3-flash", true, 3, 0, true, false},
+		{"gemini-3-pro", true, 3, 0, true, false},
+		{"gemini-3.0-flash", true, 3, 0, true, false},
+		{"gemini-3.1-flash", true, 3, 1, true, false},
 		{"gemini-3.1-flash-lite", true, 3, 1, true, false}, // lite caps at 1K
 		{"gemini-2.5-pro", true, 2, 5, false, false},
 		{"gemini-2.5-flash", true, 2, 5, false, false},
@@ -29,23 +29,26 @@ func TestParseGeminiModelKind(t *testing.T) {
 		{"gemini-1.5-pro", true, 1, 5, false, false},
 
 		// nano-banana scheme
-		{"gemini-nano-banana-3", true, 3, 0, true, true},
+		{"gemini-nano-banana-3", true, 3, 0, true, false},
 		{"gemini-nano-banana-3-lite", true, 3, 0, true, false},
 		{"gemini-nano-banana-2", true, 2, 0, false, false},
 
-		// Gemini 4 (neon/hydrogen are XHIGH-capable, carbon is not — but all parse identically here)
+		// Gemini 4 (neon/hydrogen/helium are XHIGH-capable, carbon is not — all parse identically here)
 		{"gemini-4-neon", true, 4, 0, true, true},
 		{"gemini-4-carbon", true, 4, 0, true, true},
 		{"gemini-4-hydrogen", true, 4, 0, true, true},
 		{"gemini-4-lite", true, 4, 0, true, false},
+
+		// Pure codenames resolved via geminiCodenameMajors
+		{"gemini-helium", true, 4, 0, true, true}, // helium maps to major=4
 
 		// Unknown / non-numeric version — IsGemini true but major=0, not modern
 		{"gemini-future", true, 0, 0, false, false},
 		{"gemini-ultra", true, 0, 0, false, false},
 
 		// Three-part version: patch component causes minor to drop to 0
-		{"gemini-3.1.1", true, 3, 0, true, true},
-		{"gemini-3.1.1-flash", true, 3, 0, true, true},
+		{"gemini-3.1.1", true, 3, 0, true, false},
+		{"gemini-3.1.1-flash", true, 3, 0, true, false},
 		{"gemini-2.5.1-pro", true, 2, 0, false, false},
 
 		// Non-gemini models
@@ -54,8 +57,8 @@ func TestParseGeminiModelKind(t *testing.T) {
 		{"", false, 0, 0, false, false},
 
 		// Case-insensitive
-		{"Gemini-3-Flash", true, 3, 0, true, true},
-		{"GEMINI-NANO-BANANA-3", true, 3, 0, true, true},
+		{"Gemini-3-Flash", true, 3, 0, true, false},
+		{"GEMINI-NANO-BANANA-3", true, 3, 0, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.model, func(t *testing.T) {
@@ -104,12 +107,12 @@ func TestMapOpenAIImagesToGeminiGenerateContentRequest_Gemini3(t *testing.T) {
 	if req.GenerationConfig.ImageConfig == nil {
 		t.Fatalf("imageConfig nil for gemini-3")
 	}
-	// 1792x1024 -> 16:9; hd + gemini-3-pro-image -> 4K
+	// 1792x1024 -> 16:9; hd + gemini-3-pro-image -> 2K (Gemini 3 is capped at 2K)
 	if req.GenerationConfig.ImageConfig.AspectRatio != "16:9" {
 		t.Fatalf("aspectRatio got %q want 16:9", req.GenerationConfig.ImageConfig.AspectRatio)
 	}
-	if req.GenerationConfig.ImageConfig.ImageSize != "4K" {
-		t.Fatalf("imageSize got %q want 4K", req.GenerationConfig.ImageConfig.ImageSize)
+	if req.GenerationConfig.ImageConfig.ImageSize != "2K" {
+		t.Fatalf("imageSize got %q want 2K", req.GenerationConfig.ImageConfig.ImageSize)
 	}
 
 	// ToMap 产出 Gemini camelCase 键
@@ -122,7 +125,7 @@ func TestMapOpenAIImagesToGeminiGenerateContentRequest_Gemini3(t *testing.T) {
 		t.Fatalf("expected generationConfig key, got %#v", m)
 	}
 	ic, _ := cfg["imageConfig"].(map[string]any)
-	if ic == nil || ic["aspectRatio"] != "16:9" || ic["imageSize"] != "4K" {
+	if ic == nil || ic["aspectRatio"] != "16:9" || ic["imageSize"] != "2K" {
 		t.Fatalf("imageConfig json shape wrong: %#v", cfg["imageConfig"])
 	}
 }
@@ -167,17 +170,17 @@ func TestMapOpenAIImagesToGeminiGenerateContentRequest_NanoBanana3(t *testing.T)
 	if req.GenerationConfig.ImageConfig == nil {
 		t.Fatalf("imageConfig nil for gemini-nano-banana-3")
 	}
-	// 1792x1024 -> 16:9; hd + non-lite nano-banana -> 4K
+	// 1792x1024 -> 16:9; hd + non-lite nano-banana-3 -> 2K (Gemini 3 is capped at 2K)
 	if req.GenerationConfig.ImageConfig.AspectRatio != "16:9" {
 		t.Fatalf("aspectRatio got %q want 16:9", req.GenerationConfig.ImageConfig.AspectRatio)
 	}
-	if req.GenerationConfig.ImageConfig.ImageSize != "4K" {
-		t.Fatalf("imageSize got %q want 4K", req.GenerationConfig.ImageConfig.ImageSize)
+	if req.GenerationConfig.ImageConfig.ImageSize != "2K" {
+		t.Fatalf("imageSize got %q want 2K", req.GenerationConfig.ImageConfig.ImageSize)
 	}
 }
 
-func TestMapOpenAIImagesToGeminiGenerateContentRequest_FlashImage4K(t *testing.T) {
-	// gemini-3.1-flash-image (non-lite) also supports 4K
+func TestMapOpenAIImagesToGeminiGenerateContentRequest_FlashImage2K(t *testing.T) {
+	// gemini-3.1-flash-image (non-lite Gemini 3) is capped at 2K
 	root := apitypes.JSONObject{
 		"model":   "gemini-3.1-flash-image",
 		"prompt":  "a mountain lake",
@@ -187,8 +190,8 @@ func TestMapOpenAIImagesToGeminiGenerateContentRequest_FlashImage4K(t *testing.T
 	if err != nil {
 		t.Fatalf("map request: %v", err)
 	}
-	if req.GenerationConfig.ImageConfig == nil || req.GenerationConfig.ImageConfig.ImageSize != "4K" {
-		t.Fatalf("gemini-3.1-flash-image hd: imageSize got %v want 4K", req.GenerationConfig.ImageConfig)
+	if req.GenerationConfig.ImageConfig == nil || req.GenerationConfig.ImageConfig.ImageSize != "2K" {
+		t.Fatalf("gemini-3.1-flash-image hd: imageSize got %v want 2K", req.GenerationConfig.ImageConfig)
 	}
 }
 
@@ -264,26 +267,26 @@ func TestGeminiImageSizeAndAspect(t *testing.T) {
 	if got := geminiImageSize(kindOf("gemini-3-pro-image"), "standard"); got != "1K" {
 		t.Fatalf("1K case got %q", got)
 	}
-	// hd + modern non-lite -> 4K
-	if got := geminiImageSize(kindOf("gemini-3-pro-image"), "hd"); got != "4K" {
-		t.Fatalf("gemini-3-pro-image hd got %q want 4K", got)
+	// hd + Gemini 3 non-lite -> 2K (capped at 2K by the API)
+	if got := geminiImageSize(kindOf("gemini-3-pro-image"), "hd"); got != "2K" {
+		t.Fatalf("gemini-3-pro-image hd got %q want 2K", got)
 	}
-	if got := geminiImageSize(kindOf("gemini-3.1-flash-image"), "hd"); got != "4K" {
-		t.Fatalf("gemini-3.1-flash-image hd got %q want 4K", got)
+	if got := geminiImageSize(kindOf("gemini-3.1-flash-image"), "hd"); got != "2K" {
+		t.Fatalf("gemini-3.1-flash-image hd got %q want 2K", got)
 	}
-	if got := geminiImageSize(kindOf("gemini-nano-banana-3"), "hd"); got != "4K" {
-		t.Fatalf("gemini-nano-banana-3 hd got %q want 4K", got)
+	if got := geminiImageSize(kindOf("gemini-nano-banana-3"), "hd"); got != "2K" {
+		t.Fatalf("gemini-nano-banana-3 hd got %q want 2K", got)
 	}
+	// hd + Gemini 4 non-lite -> 4K
 	if got := geminiImageSize(kindOf("gemini-4-neon-image"), "hd"); got != "4K" {
 		t.Fatalf("gemini-4-neon-image hd got %q want 4K", got)
 	}
-	if got := geminiImageSize(kindOf("gemini-4-lite-image"), "hd"); got != "2K" {
-		t.Fatalf("gemini-4-lite-image hd got %q want 2K", got)
+	// hd + lite -> 1K (lite models cap at 1K; hd maps to the highest supported size)
+	if got := geminiImageSize(kindOf("gemini-4-lite-image"), "hd"); got != "1K" {
+		t.Fatalf("gemini-4-lite-image hd got %q want 1K", got)
 	}
-	// hd + lite -> 2K (lite is capped at 1K by the API, but we emit 2K since
-	// imageSize validation is the upstream's responsibility beyond this layer)
-	if got := geminiImageSize(kindOf("gemini-3.1-flash-lite-image"), "hd"); got != "2K" {
-		t.Fatalf("gemini-3.1-flash-lite-image hd got %q want 2K", got)
+	if got := geminiImageSize(kindOf("gemini-3.1-flash-lite-image"), "hd"); got != "1K" {
+		t.Fatalf("gemini-3.1-flash-lite-image hd got %q want 1K", got)
 	}
 	// 直接比例透传
 	if got := geminiImageAspectRatio("21:9"); got != "21:9" {
