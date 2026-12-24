@@ -108,7 +108,7 @@ func MapOpenAIImagesEditsToGeminiGenerateContentRequest(root apitypes.JSONObject
 	if n > 0 {
 		req.GenerationConfig.CandidateCount = n
 	}
-	if kind.IsModern() {
+	if kind.supportsImageConfig() {
 		req.GenerationConfig.ResponseModalities = []string{"TEXT", "IMAGE"}
 		req.GenerationConfig.ImageConfig = &apitypes.ImageConfig{
 			AspectRatio: geminiImageAspectRatio(size),

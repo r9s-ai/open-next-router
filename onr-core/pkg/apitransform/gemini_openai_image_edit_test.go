@@ -191,10 +191,10 @@ func TestMapOpenAIImagesEditsToGemini_Gemini4CarriesImageConfig(t *testing.T) {
 	}
 }
 
-// Models below 3.0 take no imageConfig, matching the Go adaptor.
-func TestMapOpenAIImagesEditsToGemini_PreGemini3OmitsImageConfig(t *testing.T) {
+// Models below Gemini 2.5 take no imageConfig.
+func TestMapOpenAIImagesEditsToGemini_PreGemini25OmitsImageConfig(t *testing.T) {
 	req, err := MapOpenAIImagesEditsToGeminiGenerateContentRequest(apitypes.JSONObject{
-		"model":  "gemini-2.5-flash-image",
+		"model":  "gemini-2.0-flash-image",
 		"prompt": "p",
 		"image":  []any{inlineFile("image/png", "SU1H")},
 	})
@@ -202,10 +202,39 @@ func TestMapOpenAIImagesEditsToGemini_PreGemini3OmitsImageConfig(t *testing.T) {
 		t.Fatalf("map: %v", err)
 	}
 	if req.GenerationConfig.ImageConfig != nil {
-		t.Fatalf("imageConfig=%+v want none below 3.0", req.GenerationConfig.ImageConfig)
+		t.Fatalf("imageConfig=%+v want none below 2.5", req.GenerationConfig.ImageConfig)
 	}
 	if len(req.GenerationConfig.ResponseModalities) != 0 {
-		t.Fatalf("responseModalities=%v want none below 3.0", req.GenerationConfig.ResponseModalities)
+		t.Fatalf("responseModalities=%v want none below 2.5", req.GenerationConfig.ResponseModalities)
+	}
+}
+
+// Gemini 2.5 non-lite edits inject imageConfig with imageSize "2K".
+// TODO: verify that the Gemini API actually accepts imageSize="2K" for
+// gemini-2.5-flash-image; the value mirrors the generation path pending
+// upstream confirmation.
+func TestMapOpenAIImagesEditsToGemini_Gemini25InjectsImageConfig(t *testing.T) {
+	req, err := MapOpenAIImagesEditsToGeminiGenerateContentRequest(apitypes.JSONObject{
+		"model":   "gemini-2.5-flash-image",
+		"prompt":  "make the sky blue",
+		"size":    "1024x1024",
+		"quality": "hd",
+		"image":   []any{inlineFile("image/png", "SU1H")},
+	})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	if req.GenerationConfig.ImageConfig == nil {
+		t.Fatal("gemini-2.5-flash-image edit lost its imageConfig")
+	}
+	if got := req.GenerationConfig.ImageConfig.ImageSize; got != "2K" {
+		t.Fatalf("imageSize=%q want 2K", got)
+	}
+	if got := req.GenerationConfig.ImageConfig.AspectRatio; got != "1:1" {
+		t.Fatalf("aspectRatio=%q want 1:1", got)
+	}
+	if got := req.GenerationConfig.ResponseModalities; len(got) != 2 || got[0] != "TEXT" || got[1] != "IMAGE" {
+		t.Fatalf("responseModalities=%v want [TEXT IMAGE]", got)
 	}
 }
 
