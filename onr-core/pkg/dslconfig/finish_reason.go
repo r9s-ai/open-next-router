@@ -99,12 +99,15 @@ func (cfg *FinishReasonExtractConfig) hasFinishReasonPath() bool {
 	return len(cfg.finishReasonPathConfigs()) > 0
 }
 
-// hasConfiguredEventName reports whether candidate (already trimmed, non-empty) exactly
-// matches any event name explicitly configured in a path rule (case-insensitive).
+// hasConfiguredEventName reports whether candidate (already trimmed, non-empty) matches
+// any event name explicitly configured in a path rule. Pipe-separated rule events such as
+// "message_delta|message_stop" are split and tested individually via matchesUsageEvent.
+// Rules with an empty event field (wildcard — fire for any event) are skipped so they
+// cannot trigger type promotion for every candidate.
 // hasConfiguredEventName requires a valid FinishReasonExtractConfig receiver.
 func (cfg *FinishReasonExtractConfig) hasConfiguredEventName(candidate string) bool {
 	for _, rule := range cfg.finishReasonPathConfigs() {
-		if rule.Event != "" && strings.EqualFold(rule.Event, candidate) {
+		if rule.Event != "" && matchesUsageEvent(candidate, rule.Event, false) {
 			return true
 		}
 	}
@@ -280,18 +283,9 @@ func extractFinishReasonByConfiguredPaths(root map[string]any, cfg *FinishReason
 	return ""
 }
 
+// finishReasonRuleMatchesEvent reports whether the current SSE event name satisfies the
+// rule's event filter. Delegates to matchesUsageEvent so pipe-separated event lists
+// (e.g. "message_delta|message_stop") are handled consistently with the usage side.
 func finishReasonRuleMatchesEvent(rule finishReasonPathConfig, event string) bool {
-	expectedEvent := rule.Event
-	if expectedEvent == "" {
-		return true
-	}
-	currentEvent := strings.TrimSpace(event)
-	switch {
-	case currentEvent == "" && rule.EventOptional:
-		return true
-	case !strings.EqualFold(expectedEvent, currentEvent):
-		return false
-	default:
-		return true
-	}
+	return matchesUsageEvent(event, rule.Event, rule.EventOptional)
 }

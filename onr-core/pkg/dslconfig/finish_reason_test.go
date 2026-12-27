@@ -662,3 +662,40 @@ func TestExtractFinishReason_ConfiguredEventNamePromotedWithoutDot(t *testing.T)
 		t.Fatalf("finish_reason got %q, want %q", v, "end_turn")
 	}
 }
+
+func TestExtractFinishReason_PipeSeparatedEventNamePromotesType(t *testing.T) {
+	// A data-only SSE frame whose "type" is "message_delta" and the rule uses a
+	// pipe-separated event list "message_delta|message_stop". Without the fix,
+	// hasConfiguredEventName compared the whole string with EqualFold and failed
+	// to match, so the type was not promoted and the rule was silently skipped.
+	meta := &dslmeta.Meta{API: "messages", IsStream: true}
+	cfg := FinishReasonExtractConfig{Mode: "custom"}
+	cfg.addFinishReasonPathRule("$.delta.stop_reason", false, "message_delta|message_stop", false)
+
+	body := []byte("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
+	v, err := ExtractFinishReason(meta, &cfg, body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v != "end_turn" {
+		t.Fatalf("finish_reason got %q, want %q", v, "end_turn")
+	}
+}
+
+func TestExtractFinishReason_PipeSeparatedEventNameRuleMatchesExplicitEvent(t *testing.T) {
+	// An SSE frame with an explicit "event: message_stop" line and a rule using
+	// "message_delta|message_stop". Without the fix, finishReasonRuleMatchesEvent
+	// compared the whole pipe string and rejected the match.
+	meta := &dslmeta.Meta{API: "messages", IsStream: true}
+	cfg := FinishReasonExtractConfig{Mode: "custom"}
+	cfg.addFinishReasonPathRule("$.delta.stop_reason", false, "message_delta|message_stop", false)
+
+	body := []byte("event: message_stop\ndata: {\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
+	v, err := ExtractFinishReason(meta, &cfg, body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v != "end_turn" {
+		t.Fatalf("finish_reason got %q, want %q", v, "end_turn")
+	}
+}
