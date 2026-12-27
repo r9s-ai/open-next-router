@@ -642,3 +642,23 @@ func TestExtractFinishReason_RecognizedTypeIsPromotedToEvent(t *testing.T) {
 		t.Fatalf("finish_reason got %q, want %q", v, "completed")
 	}
 }
+
+func TestExtractFinishReason_ConfiguredEventNamePromotedWithoutDot(t *testing.T) {
+	// A data-only SSE frame (no "event:" line) whose JSON "type" field holds a plain
+	// non-dotted label that exactly matches a configured rule's event name ("message_delta").
+	// The rule is NOT event_optional, so it only fires when event=="message_delta".
+	// Without the fix the type was not promoted (no dot), so the rule was skipped and
+	// the finish_reason was silently dropped.
+	meta := &dslmeta.Meta{API: "messages", IsStream: true}
+	cfg := FinishReasonExtractConfig{Mode: "custom"}
+	cfg.addFinishReasonPathRule("$.delta.stop_reason", false, "message_delta", false)
+
+	body := []byte("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
+	v, err := ExtractFinishReason(meta, &cfg, body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v != "end_turn" {
+		t.Fatalf("finish_reason got %q, want %q", v, "end_turn")
+	}
+}

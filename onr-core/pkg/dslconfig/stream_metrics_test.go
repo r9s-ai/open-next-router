@@ -852,3 +852,38 @@ func TestStreamMetricsAggregator_RecognizedTypeIsPromotedToEvent(t *testing.T) {
 		t.Fatalf("finish_reason got %q, want %q", fr, "completed")
 	}
 }
+
+func TestStreamMetricsAggregator_ConfiguredEventNamePromotedWithoutDot(t *testing.T) {
+	// A data-only SSE stream (no "event:" lines) using Anthropic-style protocol where
+	// frames carry a plain "type" label without a dot (e.g. "message_delta"). The
+	// configured fact and finish_reason path both require event="message_delta" without
+	// event_optional. Before the fix, the type was not promoted (no dot), so both rules
+	// were skipped — dropping the 10 output tokens and the end_turn reason.
+	meta := &dslmeta.Meta{API: "messages", IsStream: true}
+	usageCfg := UsageExtractConfig{
+		Mode: usageModeCustom,
+		facts: []usageFactConfig{
+			{Dimension: "output", Unit: "token", Source: "response", Path: "$.usage.output_tokens", Event: "message_delta"},
+		},
+	}
+	finishCfg := FinishReasonExtractConfig{Mode: "custom"}
+	finishCfg.addFinishReasonPathRule("$.delta.stop_reason", false, "message_delta", false)
+
+	agg := NewStreamMetricsAggregator(meta, &usageCfg, &finishCfg)
+
+	payload := []byte(`{"type":"message_delta","usage":{"output_tokens":10},"delta":{"stop_reason":"end_turn"}}`)
+	if err := agg.OnSSEEventDataJSON("", payload); err != nil {
+		t.Fatalf("OnSSEEventDataJSON: %v", err)
+	}
+
+	u, _, fr, ok := agg.Result()
+	if !ok || u == nil {
+		t.Fatalf("expected usage ok, got usage=%v ok=%v", u, ok)
+	}
+	if u.OutputTokens != 10 {
+		t.Fatalf("OutputTokens got %d, want 10", u.OutputTokens)
+	}
+	if fr != "end_turn" {
+		t.Fatalf("finish_reason got %q, want %q", fr, "end_turn")
+	}
+}

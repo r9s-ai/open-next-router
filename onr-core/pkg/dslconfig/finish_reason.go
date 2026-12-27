@@ -99,6 +99,18 @@ func (cfg *FinishReasonExtractConfig) hasFinishReasonPath() bool {
 	return len(cfg.finishReasonPathConfigs()) > 0
 }
 
+// hasConfiguredEventName reports whether candidate (already trimmed, non-empty) exactly
+// matches any event name explicitly configured in a path rule (case-insensitive).
+// hasConfiguredEventName requires a valid FinishReasonExtractConfig receiver.
+func (cfg *FinishReasonExtractConfig) hasConfiguredEventName(candidate string) bool {
+	for _, rule := range cfg.finishReasonPathConfigs() {
+		if rule.Event != "" && strings.EqualFold(rule.Event, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
 // finishReasonPathConfigs requires a valid FinishReasonExtractConfig receiver.
 func (cfg *FinishReasonExtractConfig) finishReasonPathConfigs() []finishReasonPathConfig {
 	if len(cfg.paths) > 0 {
@@ -197,15 +209,17 @@ func (h *finishReasonSSEHandler) OnSSEEventDataJSON(event string, payload []byte
 		return nil
 	}
 
-	// Some SSE streams (e.g. OpenAI Responses API / codex) emit only "data:" lines without
-	// "event:" names. When no SSE event name is present, promote the "type" field to the
-	// event identifier when it looks like a qualified event name (contains a dot, e.g.
-	// "response.completed", "response.created") or explicitly matches a configured rule.
-	// Plain single-word labels like "response" are not promoted so that event_optional=true
-	// rules can still fire against those frames without matching a stale transient status.
+	// Some SSE streams (e.g. OpenAI Responses API / codex, or adapters that forward
+	// Anthropic-protocol frames without "event:" lines) emit only "data:" lines. When no
+	// SSE event name is present, promote the "type" field to the event identifier if it
+	// looks like a qualified event name (contains a dot, e.g. "response.completed") OR
+	// explicitly matches a configured rule's event name (e.g. "message_delta"). Plain
+	// generic labels that match neither criterion (e.g. "response") are not promoted so
+	// that event_optional=true rules can still fire against those frames.
 	if strings.TrimSpace(event) == "" {
 		if t, ok := root["type"].(string); ok {
-			if candidate := strings.TrimSpace(t); strings.Contains(candidate, ".") {
+			if candidate := strings.TrimSpace(t); candidate != "" &&
+				(strings.Contains(candidate, ".") || h.cfg.hasConfiguredEventName(candidate)) {
 				event = candidate
 			}
 		}

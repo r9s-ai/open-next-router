@@ -40,6 +40,29 @@ const (
 	usageModeCustom = "custom"
 )
 
+// hasConfiguredEventName reports whether candidate (already trimmed, non-empty) exactly
+// matches any event name explicitly configured in a usage root or fact rule (case-insensitive).
+// Usage root event names may be pipe-separated (e.g. "message_delta|message_stop"); each
+// part is checked independently.
+// hasConfiguredEventName requires a valid UsageExtractConfig receiver.
+func (cfg *UsageExtractConfig) hasConfiguredEventName(candidate string) bool {
+	for _, root := range cfg.usageRoots {
+		if root.Event != "" {
+			for _, part := range strings.Split(root.Event, "|") {
+				if strings.EqualFold(strings.TrimSpace(part), candidate) {
+					return true
+				}
+			}
+		}
+	}
+	for _, fact := range cfg.facts {
+		if fact.Event != "" && strings.EqualFold(fact.Event, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
 type ProviderUsage struct {
 	Defaults UsageExtractConfig
 	Matches  []MatchUsage

@@ -82,16 +82,21 @@ func (a *StreamMetricsAggregator) OnSSEEventDataJSON(event string, payload []byt
 		return nil
 	}
 
-	// Some SSE streams (e.g. OpenAI Responses API / codex) emit only "data:" lines without
-	// "event:" names. When no SSE event name is present, promote the "type" field to the
-	// event identifier when it looks like a qualified event name (contains a dot, e.g.
-	// "response.completed", "response.created") or explicitly matches a configured rule.
-	// Plain single-word labels like "response" are not promoted so that event_optional=true
-	// rules can still fire against those frames without matching a stale transient status.
+	// Some SSE streams (e.g. OpenAI Responses API / codex, or adapters that forward
+	// Anthropic-protocol frames without "event:" lines) emit only "data:" lines. When no
+	// SSE event name is present, promote the "type" field to the event identifier if it
+	// looks like a qualified event name (contains a dot, e.g. "response.completed") OR
+	// explicitly matches a configured rule's event name (e.g. "message_delta"). Plain
+	// generic labels that match neither criterion (e.g. "response") are not promoted so
+	// that event_optional=true rules can still fire against those frames.
 	if strings.TrimSpace(event) == "" {
 		if t, ok := root["type"].(string); ok {
-			if candidate := strings.TrimSpace(t); strings.Contains(candidate, ".") {
-				event = candidate
+			if candidate := strings.TrimSpace(t); candidate != "" {
+				if strings.Contains(candidate, ".") ||
+					(a.finishCfg != nil && a.finishCfg.hasConfiguredEventName(candidate)) ||
+					(a.usageCfg != nil && a.usageCfg.hasConfiguredEventName(candidate)) {
+					event = candidate
+				}
 			}
 		}
 	}
