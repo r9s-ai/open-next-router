@@ -82,6 +82,16 @@ func (a *StreamMetricsAggregator) OnSSEEventDataJSON(event string, payload []byt
 		return nil
 	}
 
+	// Some SSE streams (e.g. OpenAI Responses API / codex) emit only "data:" lines without
+	// "event:" names. When no SSE event name is present, fall back to the "type" field in
+	// the JSON payload as the event identifier so that event-filtered usage_root and
+	// finish_reason rules work correctly on these streams.
+	if strings.TrimSpace(event) == "" {
+		if t, ok := root["type"].(string); ok && strings.TrimSpace(t) != "" {
+			event = strings.TrimSpace(t)
+		}
+	}
+
 	// finish_reason: first non-empty
 	if a.finishReason == "" && a.finishCfg != nil && (strings.TrimSpace(a.finishCfg.Mode) != "" || a.finishCfg.hasFinishReasonPath()) {
 		if v, err := extractFinishReasonFromRootWithEvent(a.meta, a.finishCfg, event, root); err == nil {

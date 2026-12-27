@@ -197,6 +197,17 @@ func (h *finishReasonSSEHandler) OnSSEEventDataJSON(event string, payload []byte
 		return nil
 	}
 
+	// Some SSE streams (e.g. OpenAI Responses API / codex) emit only "data:" lines without
+	// "event:" names. When no SSE event name is present, fall back to the "type" field in
+	// the JSON payload as the event identifier. This prevents event_optional=true rules from
+	// matching every chunk and capturing a transient status (e.g. "in_progress") from the
+	// first event instead of the terminal "response.completed" event.
+	if strings.TrimSpace(event) == "" {
+		if t, ok := root["type"].(string); ok && strings.TrimSpace(t) != "" {
+			event = strings.TrimSpace(t)
+		}
+	}
+
 	if v, err := extractFinishReasonFromRootWithEvent(h.meta, h.cfg, event, root); err == nil {
 		h.finishReason = strings.TrimSpace(v)
 	}
