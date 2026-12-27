@@ -605,3 +605,40 @@ provider "demo" {
 		t.Fatalf("finish_reason=%q want=tool_calls", got)
 	}
 }
+
+func TestExtractFinishReason_UnrecognizedTypePreservesEventOptional(t *testing.T) {
+	// A data-only SSE frame (no "event:" line) whose JSON "type" field holds a generic
+	// label ("response") that does not match any configured event name. The rule carries
+	// event_optional=true, so it must still fire via the event="" path.
+	// Before the fix the type was unconditionally promoted to event="response", which
+	// caused finishReasonRuleMatchesEvent to skip the rule and silently drop the result.
+	meta := &dslmeta.Meta{API: "responses", IsStream: true}
+	cfg := FinishReasonExtractConfig{Mode: "custom"}
+	cfg.addFinishReasonPathRule("$.response.status", false, "response.completed", true)
+
+	body := []byte("data: {\"type\":\"response\",\"response\":{\"status\":\"completed\"}}\n\n")
+	v, err := ExtractFinishReason(meta, &cfg, body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v != "completed" {
+		t.Fatalf("finish_reason got %q, want %q", v, "completed")
+	}
+}
+
+func TestExtractFinishReason_RecognizedTypeIsPromotedToEvent(t *testing.T) {
+	// A data-only SSE frame whose "type" field exactly matches a configured event name
+	// must still be promoted so event-scoped rules fire correctly (non-regression).
+	meta := &dslmeta.Meta{API: "responses", IsStream: true}
+	cfg := FinishReasonExtractConfig{Mode: "custom"}
+	cfg.addFinishReasonPathRule("$.response.status", false, "response.completed", true)
+
+	body := []byte("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+	v, err := ExtractFinishReason(meta, &cfg, body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v != "completed" {
+		t.Fatalf("finish_reason got %q, want %q", v, "completed")
+	}
+}

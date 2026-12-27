@@ -153,6 +153,21 @@ func (cfg *FinishReasonExtractConfig) hasEventScopedPath() bool {
 	return false
 }
 
+// isKnownEventName reports whether candidate (case-insensitive) matches the Event
+// field of any configured path rule. Used to gate the $.type promotion in SSE
+// handlers — only recognized type values should displace the empty event name so
+// that event_optional=true rules can still fire for unrecognized types.
+// candidate must be non-empty and already trimmed.
+// isKnownEventName requires a valid FinishReasonExtractConfig receiver.
+func (cfg *FinishReasonExtractConfig) isKnownEventName(candidate string) bool {
+	for _, rule := range cfg.finishReasonPathConfigs() {
+		if rule.Event != "" && strings.EqualFold(rule.Event, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
 func extractFinishReasonFromSSE(meta *dslmeta.Meta, cfg *FinishReasonExtractConfig, respBody []byte) (string, bool) {
 	if !looksLikeSSE(respBody) {
 		return "", false
@@ -198,13 +213,16 @@ func (h *finishReasonSSEHandler) OnSSEEventDataJSON(event string, payload []byte
 	}
 
 	// Some SSE streams (e.g. OpenAI Responses API / codex) emit only "data:" lines without
-	// "event:" names. When no SSE event name is present, fall back to the "type" field in
-	// the JSON payload as the event identifier. This prevents event_optional=true rules from
-	// matching every chunk and capturing a transient status (e.g. "in_progress") from the
-	// first event instead of the terminal "response.completed" event.
+	// "event:" names. When no SSE event name is present, promote the "type" field to the
+	// event identifier — but only when the type value matches a configured event name.
+	// Generic payload labels (e.g. "response") that do not match any rule must NOT be
+	// promoted: doing so would turn event="" into a non-empty, non-matching event, which
+	// breaks event_optional=true rules that rely on currentEvent=="" to fire.
 	if strings.TrimSpace(event) == "" {
-		if t, ok := root["type"].(string); ok && strings.TrimSpace(t) != "" {
-			event = strings.TrimSpace(t)
+		if t, ok := root["type"].(string); ok {
+			if candidate := strings.TrimSpace(t); candidate != "" && h.cfg.isKnownEventName(candidate) {
+				event = candidate
+			}
 		}
 	}
 

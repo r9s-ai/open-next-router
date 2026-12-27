@@ -784,3 +784,71 @@ func TestStreamMetricsAggregator_OpenAIChatCompletionsMultimodalRealStream(t *te
 		t.Fatalf("unexpected finish_reason: %q", fr)
 	}
 }
+
+func TestStreamMetricsAggregator_UnrecognizedTypePreservesEventOptional(t *testing.T) {
+	// SSE stream that emits data-only frames (no "event:" lines). The JSON payload
+	// contains a generic "type":"response" label — not a known event name in the
+	// configured rules. Before the fix, this type was promoted to the event name,
+	// which caused event_optional=true rules to skip the payload, dropping the
+	// 10 input tokens and the finish_reason.
+	meta := &dslmeta.Meta{API: "responses", IsStream: true}
+	usageCfg := UsageExtractConfig{
+		Mode: usageModeCustom,
+		facts: []usageFactConfig{
+			{Dimension: "input", Unit: "token", Source: "response", Path: "$.response.usage.input_tokens", Event: "response.completed", EventOptional: true},
+		},
+	}
+	finishCfg := FinishReasonExtractConfig{Mode: "custom"}
+	finishCfg.addFinishReasonPathRule("$.response.status", false, "response.completed", true)
+
+	agg := NewStreamMetricsAggregator(meta, &usageCfg, &finishCfg)
+
+	// data-only frame with generic type="response" (not a recognized event name)
+	payload := []byte(`{"type":"response","response":{"status":"completed","usage":{"input_tokens":10}}}`)
+	if err := agg.OnSSEEventDataJSON("", payload); err != nil {
+		t.Fatalf("OnSSEEventDataJSON: %v", err)
+	}
+
+	u, _, fr, ok := agg.Result()
+	if !ok || u == nil {
+		t.Fatalf("expected usage ok, got usage=%v ok=%v", u, ok)
+	}
+	if u.InputTokens != 10 {
+		t.Fatalf("InputTokens got %d, want 10", u.InputTokens)
+	}
+	if fr != "completed" {
+		t.Fatalf("finish_reason got %q, want %q", fr, "completed")
+	}
+}
+
+func TestStreamMetricsAggregator_RecognizedTypeIsPromotedToEvent(t *testing.T) {
+	// A data-only SSE frame whose "type" field exactly matches a configured event name
+	// must still be promoted so event-scoped rules fire correctly (non-regression).
+	meta := &dslmeta.Meta{API: "responses", IsStream: true}
+	usageCfg := UsageExtractConfig{
+		Mode: usageModeCustom,
+		facts: []usageFactConfig{
+			{Dimension: "input", Unit: "token", Source: "response", Path: "$.response.usage.input_tokens", Event: "response.completed", EventOptional: true},
+		},
+	}
+	finishCfg := FinishReasonExtractConfig{Mode: "custom"}
+	finishCfg.addFinishReasonPathRule("$.response.status", false, "response.completed", true)
+
+	agg := NewStreamMetricsAggregator(meta, &usageCfg, &finishCfg)
+
+	payload := []byte(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":10}}}`)
+	if err := agg.OnSSEEventDataJSON("", payload); err != nil {
+		t.Fatalf("OnSSEEventDataJSON: %v", err)
+	}
+
+	u, _, fr, ok := agg.Result()
+	if !ok || u == nil {
+		t.Fatalf("expected usage ok, got usage=%v ok=%v", u, ok)
+	}
+	if u.InputTokens != 10 {
+		t.Fatalf("InputTokens got %d, want 10", u.InputTokens)
+	}
+	if fr != "completed" {
+		t.Fatalf("finish_reason got %q, want %q", fr, "completed")
+	}
+}
