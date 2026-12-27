@@ -84,13 +84,13 @@ func (a *StreamMetricsAggregator) OnSSEEventDataJSON(event string, payload []byt
 
 	// Some SSE streams (e.g. OpenAI Responses API / codex) emit only "data:" lines without
 	// "event:" names. When no SSE event name is present, promote the "type" field to the
-	// event identifier — but only when the type value matches a configured event name.
-	// Generic payload labels (e.g. "response") that do not match any rule must NOT be
-	// promoted: doing so would turn event="" into a non-empty, non-matching event, which
-	// breaks event_optional=true rules that rely on currentEvent=="" to fire.
+	// event identifier when it looks like a qualified event name (contains a dot, e.g.
+	// "response.completed", "response.created") or explicitly matches a configured rule.
+	// Plain single-word labels like "response" are not promoted so that event_optional=true
+	// rules can still fire against those frames without matching a stale transient status.
 	if strings.TrimSpace(event) == "" {
 		if t, ok := root["type"].(string); ok {
-			if candidate := strings.TrimSpace(t); candidate != "" && a.isKnownSSEEventName(candidate) {
+			if candidate := strings.TrimSpace(t); strings.Contains(candidate, ".") {
 				event = candidate
 			}
 		}
@@ -137,31 +137,6 @@ func (a *StreamMetricsAggregator) OnSSEEventDataJSON(event string, payload []byt
 		}
 	}
 	return nil
-}
-
-// isKnownSSEEventName reports whether candidate matches at least one event name
-// configured in the finish or usage rules. Used to gate the $.type promotion so
-// that unrecognized type values (e.g. "response") do not displace the empty event
-// name and prevent event_optional=true rules from firing.
-// candidate must be non-empty and already trimmed.
-// isKnownSSEEventName requires a valid StreamMetricsAggregator receiver.
-func (a *StreamMetricsAggregator) isKnownSSEEventName(candidate string) bool {
-	if a.finishCfg != nil && a.finishCfg.isKnownEventName(candidate) {
-		return true
-	}
-	if a.usageCfg != nil {
-		for _, fact := range a.usageCfg.facts {
-			if fact.Event == "" {
-				continue
-			}
-			for _, part := range strings.Split(fact.Event, "|") {
-				if strings.EqualFold(strings.TrimSpace(part), candidate) {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // OnSSETail parses a text/event-stream buffer and feeds each "data:" JSON payload into the aggregator.
