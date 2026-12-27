@@ -887,3 +887,31 @@ func TestStreamMetricsAggregator_ConfiguredEventNamePromotedWithoutDot(t *testin
 		t.Fatalf("finish_reason got %q, want %q", fr, "end_turn")
 	}
 }
+
+func TestStreamMetricsAggregator_PipeSeparatedConfiguredEventNamePromoted(t *testing.T) {
+	// A data-only SSE frame whose "type" is "message_delta". The fact's event field
+	// is a pipe-separated list "message_delta|message_stop". Before the fix,
+	// hasConfiguredEventName compared the whole string with EqualFold and never
+	// matched, so the type was not promoted and the 10 output tokens were dropped.
+	meta := &dslmeta.Meta{API: "messages", IsStream: true}
+	usageCfg := UsageExtractConfig{
+		Mode: usageModeCustom,
+		facts: []usageFactConfig{
+			{Dimension: "output", Unit: "token", Source: "response", Path: "$.usage.output_tokens", Event: "message_delta|message_stop"},
+		},
+	}
+	agg := NewStreamMetricsAggregator(meta, &usageCfg, nil)
+
+	payload := []byte(`{"type":"message_delta","usage":{"output_tokens":10}}`)
+	if err := agg.OnSSEEventDataJSON("", payload); err != nil {
+		t.Fatalf("OnSSEEventDataJSON: %v", err)
+	}
+
+	u, _, _, ok := agg.Result()
+	if !ok || u == nil {
+		t.Fatalf("expected usage ok, got usage=%v ok=%v", u, ok)
+	}
+	if u.OutputTokens != 10 {
+		t.Fatalf("OutputTokens got %d, want 10", u.OutputTokens)
+	}
+}

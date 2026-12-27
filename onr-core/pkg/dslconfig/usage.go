@@ -41,22 +41,18 @@ const (
 )
 
 // hasConfiguredEventName reports whether candidate (already trimmed, non-empty) exactly
-// matches any event name explicitly configured in a usage root or fact rule (case-insensitive).
-// Usage root event names may be pipe-separated (e.g. "message_delta|message_stop"); each
-// part is checked independently.
+// matches any event name explicitly configured in a usage root or fact rule.
+// Uses matchesUsageEvent with optional=false so pipe-separated names (e.g.
+// "message_delta|message_stop") are interpreted consistently with the runtime matcher.
 // hasConfiguredEventName requires a valid UsageExtractConfig receiver.
 func (cfg *UsageExtractConfig) hasConfiguredEventName(candidate string) bool {
 	for _, root := range cfg.usageRoots {
-		if root.Event != "" {
-			for _, part := range strings.Split(root.Event, "|") {
-				if strings.EqualFold(strings.TrimSpace(part), candidate) {
-					return true
-				}
-			}
+		if matchesUsageEvent(candidate, root.Event, false) {
+			return true
 		}
 	}
 	for _, fact := range cfg.facts {
-		if fact.Event != "" && strings.EqualFold(fact.Event, candidate) {
+		if matchesUsageEvent(candidate, fact.Event, false) {
 			return true
 		}
 	}
