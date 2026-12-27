@@ -915,3 +915,41 @@ func TestStreamMetricsAggregator_PipeSeparatedConfiguredEventNamePromoted(t *tes
 		t.Fatalf("OutputTokens got %d, want 10", u.OutputTokens)
 	}
 }
+
+func TestStreamMetricsAggregator_EmptyEventRootDoesNotPromoteGenericType(t *testing.T) {
+	// A data-only SSE frame with type:"response" (generic, no dot). The usageCfg has
+	// an empty-event fact (fires for any event). Before the fix, hasConfiguredEventName
+	// called matchesUsageEvent(candidate, "", false) which returns true for any candidate,
+	// so "response" was incorrectly promoted to an event name. The finish_reason rules
+	// all required event="response.completed" or event="response.incomplete", so none
+	// matched the promoted event="response" and the finish_reason was silently dropped.
+	// Usage was still extracted because the empty-event fact fires for any event.
+	meta := &dslmeta.Meta{API: "responses", IsStream: false}
+	usageCfg := UsageExtractConfig{
+		Mode: usageModeCustom,
+		facts: []usageFactConfig{
+			// no Event field — fires for any event
+			{Dimension: "input", Unit: "token", Source: "response", Path: "$.usage.input_tokens"},
+		},
+	}
+	finishCfg := FinishReasonExtractConfig{Mode: "custom"}
+	finishCfg.addFinishReasonPathRule("$.status", false, "response.completed", true)
+
+	agg := NewStreamMetricsAggregator(meta, &usageCfg, &finishCfg)
+
+	payload := []byte(`{"type":"response","status":"completed","usage":{"input_tokens":10}}`)
+	if err := agg.OnSSEEventDataJSON("", payload); err != nil {
+		t.Fatalf("OnSSEEventDataJSON: %v", err)
+	}
+
+	u, _, fr, ok := agg.Result()
+	if !ok || u == nil {
+		t.Fatalf("expected usage ok, got usage=%v ok=%v", u, ok)
+	}
+	if u.InputTokens != 10 {
+		t.Fatalf("InputTokens got %d, want 10", u.InputTokens)
+	}
+	if fr != "completed" {
+		t.Fatalf("finish_reason got %q, want %q (empty-event fact must not promote generic type)", fr, "completed")
+	}
+}

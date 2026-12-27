@@ -198,6 +198,13 @@ func mergeUsageRootLatestNonZero(dst, src map[string]any) {
 	}
 }
 
+// matchesUsageEvent reports whether current matches the expected event specifier.
+// expected may be pipe-separated (e.g. "message_delta|message_stop") to list
+// several equivalent event names. When expected is empty the rule is a wildcard
+// and always returns true regardless of current — callers that use this function
+// to test whether a specific event name has been explicitly configured must guard
+// on expected != "" before calling, otherwise empty-event (any-event) rules will
+// match every candidate.
 func matchesUsageEvent(current, expected string, optional bool) bool {
 	expected = strings.TrimSpace(expected)
 	if expected == "" {
