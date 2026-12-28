@@ -99,6 +99,21 @@ func (cfg *FinishReasonExtractConfig) hasFinishReasonPath() bool {
 	return len(cfg.finishReasonPathConfigs()) > 0
 }
 
+// hasConfiguredEventName reports whether candidate (already trimmed, non-empty) matches
+// any event name explicitly configured in a path rule. Pipe-separated rule events such as
+// "message_delta|message_stop" are split and tested individually via matchesUsageEvent.
+// Rules with an empty event field (wildcard — fire for any event) are skipped so they
+// cannot trigger type promotion for every candidate.
+// hasConfiguredEventName requires a valid FinishReasonExtractConfig receiver.
+func (cfg *FinishReasonExtractConfig) hasConfiguredEventName(candidate string) bool {
+	for _, rule := range cfg.finishReasonPathConfigs() {
+		if rule.Event != "" && matchesUsageEvent(candidate, rule.Event, false) {
+			return true
+		}
+	}
+	return false
+}
+
 // finishReasonPathConfigs requires a valid FinishReasonExtractConfig receiver.
 func (cfg *FinishReasonExtractConfig) finishReasonPathConfigs() []finishReasonPathConfig {
 	if len(cfg.paths) > 0 {
@@ -197,6 +212,23 @@ func (h *finishReasonSSEHandler) OnSSEEventDataJSON(event string, payload []byte
 		return nil
 	}
 
+	// Some SSE streams (e.g. OpenAI Responses API / codex, or adapters that forward
+	// Anthropic-protocol frames without "event:" lines) emit only "data:" lines. When no
+	// SSE event name is present, promote the "type" field to the event identifier if it
+	// looks like a qualified event name (contains a dot, e.g. "response.completed") OR
+	// explicitly matches a configured rule's event name. Rule events may be pipe-separated
+	// (e.g. "message_delta|message_stop"), so "message_delta" in $.type triggers promotion
+	// when any rule carries that name. Plain generic labels matching neither criterion
+	// (e.g. "response") are not promoted so that event_optional=true rules can still fire.
+	if strings.TrimSpace(event) == "" {
+		if t, ok := root["type"].(string); ok {
+			if candidate := strings.TrimSpace(t); candidate != "" &&
+				(strings.Contains(candidate, ".") || h.cfg.hasConfiguredEventName(candidate)) {
+				event = candidate
+			}
+		}
+	}
+
 	if v, err := extractFinishReasonFromRootWithEvent(h.meta, h.cfg, event, root); err == nil {
 		h.finishReason = strings.TrimSpace(v)
 	}
@@ -252,18 +284,11 @@ func extractFinishReasonByConfiguredPaths(root map[string]any, cfg *FinishReason
 	return ""
 }
 
+// finishReasonRuleMatchesEvent reports whether the current SSE event name satisfies the
+// rule's event filter. Delegates to matchesUsageEvent so pipe-separated event lists
+// (e.g. "message_delta|message_stop") are handled consistently with the usage side.
+// An empty rule.Event is a wildcard that matches any event (including the empty string).
+// rule.EventOptional additionally allows the rule to fire when no event name is present.
 func finishReasonRuleMatchesEvent(rule finishReasonPathConfig, event string) bool {
-	expectedEvent := rule.Event
-	if expectedEvent == "" {
-		return true
-	}
-	currentEvent := strings.TrimSpace(event)
-	switch {
-	case currentEvent == "" && rule.EventOptional:
-		return true
-	case !strings.EqualFold(expectedEvent, currentEvent):
-		return false
-	default:
-		return true
-	}
+	return matchesUsageEvent(event, rule.Event, rule.EventOptional)
 }

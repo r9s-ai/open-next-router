@@ -41,6 +41,14 @@ type UsageFact struct {
 	Attributes map[string]string `json:"attributes,omitempty"`
 	Source     string            `json:"source,omitempty"`
 
+	// Fallback marks this rule as a "best-effort aggregate" that fires when the upstream
+	// does not report fine-grained breakdowns. Consumers that read individual TTL buckets
+	// (e.g. openAICacheWriteTTLSplit, qwenOpenAICacheWriteTTLSplit) treat primary (non-fallback)
+	// facts with known TTL attributes as authoritative and discard the fallback total when any
+	// such primary fact is present. This prevents double-counting: the same usage is reported
+	// once by the primary TTL facts and once by the aggregate fallback, and only the primary
+	// set is used. DSL convention: an aggregate cache_write rule without TTL attrs must be
+	// marked fallback=true; a rule that sets attr.ttl must NOT be marked fallback=true.
 	Fallback      bool    `json:"fallback,omitempty"`
 	Event         string  `json:"event,omitempty"`
 	EventOptional bool    `json:"event_optional,omitempty"`
