@@ -3,6 +3,8 @@ package usageestimate
 import (
 	"sort"
 	"strings"
+
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/apitransform"
 )
 
 func extractGeminiRequest(ectx *EstimateContext, bodyMap map[string]any) {
@@ -31,7 +33,7 @@ func extractGeminiRequest(ectx *EstimateContext, bodyMap map[string]any) {
 		}
 	}
 
-	skipTools := toolMode == "NONE" && strings.Contains(ectx.Model, "gemini-3-flash-preview")
+	skipTools := toolMode == "NONE" && apitransform.ParseGeminiModelKind(ectx.Model).IsModern()
 	if tools, ok := bodyMap["tools"].([]any); ok && !skipTools {
 		extracted := extractGeminiTools(ectx, tools)
 		ectx.Tools = append(ectx.Tools, extracted...)
@@ -68,6 +70,10 @@ func extractGeminiGenerationConfig(ectx *EstimateContext, cfg map[string]any) {
 	if thinkingConfig, ok := cfg["thinkingConfig"].(map[string]any); ok {
 		if v, ok := intFromAny(thinkingConfig["thinkingBudget"]); ok {
 			ectx.MaxThinkingTokens = v
+			ectx.AddOverHead(ItemThinkingBlock, 1)
+		} else if level, ok := thinkingConfig["thinkingLevel"].(string); ok && level != "" {
+			// Gemini 3+ uses thinkingLevel instead of a numeric thinkingBudget.
+			ectx.MaxThinkingTokens = thinkingLevelToTokenBudget(level)
 			ectx.AddOverHead(ItemThinkingBlock, 1)
 		}
 		if includeThoughts, ok := thinkingConfig["includeThoughts"].(bool); ok && includeThoughts {
@@ -296,6 +302,22 @@ func appendGeminiSchemaTexts(ectx *EstimateContext, schema *ToolSchema) {
 	for _, child := range schema.AllOf {
 		appendGeminiSchemaTexts(ectx, child)
 	}
+}
+
+// thinkingLevelBudgets maps Gemini thinkingLevel names to estimated token budgets.
+// Gemini 3+ uses a qualitative level rather than a numeric thinkingBudget.
+// The LOW/MEDIUM/HIGH values must match gemini25ThinkingBudgetMap in requesttransform.
+var thinkingLevelBudgets = map[string]int{
+	"LOW":    1024,
+	"MEDIUM": 8192,
+	"HIGH":   24576,
+	"XHIGH":  32768,
+}
+
+// thinkingLevelToTokenBudget returns an estimated token budget for a Gemini
+// thinkingLevel string. Unknown levels return 0.
+func thinkingLevelToTokenBudget(level string) int {
+	return thinkingLevelBudgets[strings.ToUpper(strings.TrimSpace(level))]
 }
 
 func flattenGeminiValue(value any) string {

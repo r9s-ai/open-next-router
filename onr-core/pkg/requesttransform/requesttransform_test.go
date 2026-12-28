@@ -3,6 +3,7 @@ package requesttransform
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
@@ -430,18 +431,19 @@ func TestApplyReqMap_StructFirstWrapperModes(t *testing.T) {
 				if !ok {
 					t.Fatalf("contents=%T", root["contents"])
 				}
-				if len(contents) != 4 {
-					t.Fatalf("contents len=%d want=4 contents=%v", len(contents), contents)
+				if len(contents) != 2 {
+					t.Fatalf("contents len=%d want=2 contents=%v", len(contents), contents)
 				}
-				systemMsg := contents[0].(map[string]any)
-				if got, want := systemMsg["role"], "user"; got != want {
-					t.Fatalf("system role=%v want=%v", got, want)
+				// System message must go to system_instruction, not contents.
+				sysInstr, ok := root["system_instruction"].(map[string]any)
+				if !ok {
+					t.Fatalf("system_instruction=%T", root["system_instruction"])
 				}
-				dummyModel := contents[1].(map[string]any)
-				if got, want := dummyModel["role"], "model"; got != want {
-					t.Fatalf("dummy role=%v want=%v", got, want)
+				sysParts, _ := sysInstr["parts"].([]any)
+				if len(sysParts) == 0 {
+					t.Fatalf("system_instruction.parts is empty")
 				}
-				assistantMsg := contents[2].(map[string]any)
+				assistantMsg := contents[0].(map[string]any)
 				if got, want := assistantMsg["role"], "model"; got != want {
 					t.Fatalf("assistant role=%v want=%v", got, want)
 				}
@@ -468,7 +470,7 @@ func TestApplyReqMap_StructFirstWrapperModes(t *testing.T) {
 				if !ok {
 					t.Fatalf("thinkingConfig=%T", generationConfig["thinkingConfig"])
 				}
-				if got, want := thinkingConfig["thinkingLevel"], "high"; got != want {
+				if got, want := thinkingConfig["thinkingLevel"], "HIGH"; got != want {
 					t.Fatalf("thinkingLevel=%v want=%v", got, want)
 				}
 			},
@@ -521,6 +523,132 @@ func TestApplyReqMap_StructFirstWrapperModes(t *testing.T) {
 			}
 			tt.assertion(t, root)
 		})
+	}
+}
+
+func TestApplyReqMap_OpenAIChatToGemini_VersionedOptions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		model          string
+		effort         string
+		thinkingLevel  string
+		thinkingBudget int
+		modernFields   bool
+	}{
+		{name: "Gemini 2.5 uses budget", model: "gemini-2.5-pro", effort: "high", thinkingBudget: 24576},
+		{name: "Gemini 3 uses level", model: "gemini-3-pro", effort: "high", thinkingLevel: "HIGH", modernFields: true},
+		{name: "Gemini 4 uses level", model: "gemini-4-neon", effort: "high", thinkingLevel: "HIGH", modernFields: true},
+		{name: "Gemini 4 none uses low", model: "gemini-4-neon", effort: "none", thinkingLevel: "LOW", modernFields: true},
+		{name: "Gemini 4 Neon supports xhigh", model: "gemini-4-neon", effort: "xhigh", thinkingLevel: "XHIGH", modernFields: true},
+		{name: "Gemini 4 Carbon caps xhigh at high", model: "gemini-4-carbon", effort: "xhigh", thinkingLevel: "HIGH", modernFields: true},
+		{name: "Gemini 3 Pro clamps medium to high", model: "gemini-3-pro-preview", effort: "medium", thinkingLevel: "HIGH", modernFields: true},
+		{name: "Gemini 3.1 Pro allows medium", model: "gemini-3.1-pro-preview", effort: "medium", thinkingLevel: "MEDIUM", modernFields: true},
+		{name: "Gemini helium codename supports xhigh", model: "gemini-helium", effort: "xhigh", thinkingLevel: "XHIGH", modernFields: true},
+		{name: "future numeric version uses current fields", model: "gemini-5-pro", effort: "high", thinkingLevel: "HIGH", modernFields: true},
+		{name: "unknown version uses legacy fields", model: "gemini-future", effort: "high"},
+		{name: "older version keeps legacy fields", model: "gemini-2.0-flash", effort: "high"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,aGVsbG8=","detail":"high"}}]}],"reasoning_effort":%q,"modalities":["text","image"]}`, tt.model, tt.effort)
+			_, root, err := ApplyReqMap("openai_chat_to_gemini_generate_content", []byte(body), nil, ApplyOptions{})
+			if err != nil {
+				t.Fatalf("ApplyReqMap() error = %v", err)
+			}
+			config, _ := root["generationConfig"].(map[string]any)
+			thinking, hasThinking := config["thinkingConfig"].(map[string]any)
+			if tt.thinkingLevel == "" && tt.thinkingBudget == 0 {
+				if hasThinking {
+					t.Fatalf("unexpected thinkingConfig: %v", thinking)
+				}
+			} else {
+				if !hasThinking {
+					t.Fatalf("missing thinkingConfig: %v", config)
+				}
+				if tt.thinkingLevel != "" && thinking["thinkingLevel"] != tt.thinkingLevel {
+					t.Fatalf("thinkingLevel=%v want=%s", thinking["thinkingLevel"], tt.thinkingLevel)
+				}
+				if tt.thinkingBudget != 0 && mustInt(t, thinking["thinkingBudget"]) != tt.thinkingBudget {
+					t.Fatalf("thinkingBudget=%v want=%d", thinking["thinkingBudget"], tt.thinkingBudget)
+				}
+			}
+			_, hasModalities := config["responseModalities"]
+			if hasModalities != tt.modernFields {
+				t.Fatalf("responseModalities present=%t want=%t", hasModalities, tt.modernFields)
+			}
+			parts := root["contents"].([]any)[0].(map[string]any)["parts"].([]any)
+			_, hasResolution := parts[0].(map[string]any)["mediaResolution"]
+			if hasResolution != tt.modernFields {
+				t.Fatalf("mediaResolution present=%t want=%t", hasResolution, tt.modernFields)
+			}
+		})
+	}
+}
+
+// TestApplyReqMap_OpenAIChatToGemini_ParallelToolResults checks that:
+//   - parallel role=tool messages are merged into a single user turn (not separate turns)
+//   - each functionResponse carries the ID decoded from tool_call_id
+//   - the ID is omitted when tool_call_id has no Gemini ID component (plain name)
+func TestApplyReqMap_OpenAIChatToGemini_ParallelToolResults(t *testing.T) {
+	t.Parallel()
+
+	body := []byte(`{
+		"model": "gemini-3-pro",
+		"messages": [
+			{"role": "user", "content": "What is the weather in Boston and Paris?"},
+			{"role": "assistant", "content": null, "tool_calls": [
+				{"id": "call_abc123", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Boston\"}"}},
+				{"id": "call_def456", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Paris\"}"}}
+			]},
+			{"role": "tool", "tool_call_id": "call_abc123", "name": "get_weather", "content": "sunny"},
+			{"role": "tool", "tool_call_id": "call_def456", "name": "get_weather", "content": "rainy"}
+		]
+	}`)
+
+	_, root, err := ApplyReqMap("openai_chat_to_gemini_generate_content", body, nil, ApplyOptions{})
+	if err != nil {
+		t.Fatalf("ApplyReqMap() error = %v", err)
+	}
+
+	contents, ok := root["contents"].([]any)
+	if !ok {
+		t.Fatalf("contents=%T", root["contents"])
+	}
+	// Expect: user turn, model turn (tool_calls), user turn (both tool results merged).
+	if len(contents) != 3 {
+		t.Fatalf("contents len=%d want=3 (user, model, merged-tool-results); contents=%v", len(contents), contents)
+	}
+
+	toolTurn, ok := contents[2].(map[string]any)
+	if !ok {
+		t.Fatalf("tool turn type=%T", contents[2])
+	}
+	if got := toolTurn["role"]; got != "user" {
+		t.Fatalf("tool turn role=%v want=user", got)
+	}
+	parts, ok := toolTurn["parts"].([]any)
+	if !ok || len(parts) != 2 {
+		t.Fatalf("tool turn parts len=%d want=2; parts=%v", len(parts), toolTurn["parts"])
+	}
+
+	for i, wantID := range []string{"call_abc123", "call_def456"} {
+		p, ok := parts[i].(map[string]any)
+		if !ok {
+			t.Fatalf("part[%d] type=%T", i, parts[i])
+		}
+		fr, ok := p["functionResponse"].(map[string]any)
+		if !ok {
+			t.Fatalf("part[%d].functionResponse=%T", i, p["functionResponse"])
+		}
+		if got := fr["id"]; got != wantID {
+			t.Fatalf("part[%d].functionResponse.id=%v want=%v", i, got, wantID)
+		}
+		if fr["name"] == "" || fr["name"] == nil {
+			t.Fatalf("part[%d].functionResponse.name is empty", i)
+		}
 	}
 }
 

@@ -1,6 +1,10 @@
 package usageestimate
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/apitransform"
+)
 
 func closedSourceProfileForAPIModel(api, model string) ClosedSourceProfile {
 	a := normalizeAPI(api)
@@ -32,8 +36,13 @@ func fallbackClosedSourceProfile(api, model string) (ClosedSourceProfile, bool) 
 	}
 }
 
+// fallbackGeminiModel selects a calibrated proxy for Gemini model IDs without
+// their own profile. IDs without a recognizable Gemini prefix use the legacy proxy.
+// Gemini models with a non-numeric version token (major == 0) use the modern proxy
+// as a forward-compatible fallback, matching the routing policy in usesGeminiModernRequestFields.
 func fallbackGeminiModel(model string) string {
-	if strings.Contains(model, "gemini-3") {
+	kind := apitransform.ParseGeminiModelKind(model)
+	if kind.IsGemini() && (kind.Major() == 0 || kind.IsModern()) {
 		return "gemini-3-flash-preview"
 	}
 	return "gemini-2.5-pro"

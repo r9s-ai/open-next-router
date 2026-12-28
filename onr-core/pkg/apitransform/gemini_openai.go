@@ -216,6 +216,10 @@ func mapGeminiParts(parts []any) ([]any, []any) {
 		if p == nil {
 			continue
 		}
+		// Thought parts have no OpenAI equivalent in a chat.completions request; skip them.
+		if thought, _ := p["thought"].(bool); thought {
+			continue
+		}
 		if mapped, ok := mapGeminiPartToMedia(p); ok {
 			media = append(media, mapped)
 			continue
@@ -266,6 +270,11 @@ func mapGeminiPartToToolCall(p map[string]any, idx int) (apitypes.JSONObject, bo
 	if name == "" {
 		return nil, false
 	}
+	callID := strings.TrimSpace(jsonutil.CoerceString(fc["id"]))
+	if callID == "" {
+		callID = fmt.Sprintf("call_%s_%d", name, idx+1)
+	}
+	thoughtSignature := jsonutil.CoerceString(p["thoughtSignature"])
 	args := "{}"
 	if fc["args"] != nil {
 		if b, err := json.Marshal(fc["args"]); err == nil {
@@ -273,7 +282,7 @@ func mapGeminiPartToToolCall(p map[string]any, idx int) (apitypes.JSONObject, bo
 		}
 	}
 	return apitypes.JSONObject{
-		"id":   fmt.Sprintf("call_%d", idx+1),
+		"id":   encodeGeminiToolCallID(callID, thoughtSignature),
 		"type": chatRoleFunction,
 		"function": apitypes.JSONObject{
 			"name":      name,
@@ -408,21 +417,45 @@ func buildGeminiContentAndTools(parts []apitypes.Part) (string, []any) {
 	var textBuilder strings.Builder
 	toolCalls := make([]any, 0, len(parts))
 	for _, part := range parts {
+		// Thought parts have no OpenAI equivalent; token counts are preserved via completion_tokens_details.reasoning_tokens.
+		if part.Thought {
+			continue
+		}
+		// Server-side toolCall/toolResponse have no OpenAI chat.completions equivalent; skip them silently.
+		if part.ToolCall != nil || part.ToolResponse != nil {
+			continue
+		}
+		// FileData is a request-direction concept (Files API URI); it does not appear in model responses.
+		if part.FileData != nil {
+			continue
+		}
 		if part.Text != "" {
-			textBuilder.WriteString(part.Text)
+			_, _ = textBuilder.WriteString(part.Text)
+		}
+		if part.ExecutableCode != nil && part.ExecutableCode.Code != "" {
+			lang := strings.ToLower(part.ExecutableCode.Language)
+			_, _ = fmt.Fprintf(&textBuilder, "\n```%s\n%s\n```\n", lang, part.ExecutableCode.Code)
+		}
+		if part.CodeExecutionResult != nil && part.CodeExecutionResult.Output != "" {
+			_, _ = textBuilder.WriteString(part.CodeExecutionResult.Output)
 		}
 		if part.FunctionCall != nil && strings.TrimSpace(part.FunctionCall.FunctionName) != "" {
+			name := part.FunctionCall.FunctionName
 			argStr := "{}"
 			if part.FunctionCall.Arguments != nil {
 				if b, err := json.Marshal(part.FunctionCall.Arguments); err == nil {
 					argStr = string(b)
 				}
 			}
+			callID := strings.TrimSpace(part.FunctionCall.ID)
+			if callID == "" {
+				callID = fmt.Sprintf("call_%s_%d", name, len(toolCalls)+1)
+			}
 			toolCalls = append(toolCalls, apitypes.JSONObject{
-				"id":   "call_" + strconv.Itoa(len(toolCalls)+1),
+				"id":   encodeGeminiToolCallID(callID, part.ThoughtSignature),
 				"type": chatRoleFunction,
 				"function": apitypes.JSONObject{
-					"name":      part.FunctionCall.FunctionName,
+					"name":      name,
 					"arguments": argStr,
 				},
 			})
@@ -433,7 +466,7 @@ func buildGeminiContentAndTools(parts []apitypes.Part) (string, []any) {
 				"data_base64": part.InlineData.Data,
 			})
 			toolCalls = append(toolCalls, apitypes.JSONObject{
-				"id":   "call_" + strconv.Itoa(len(toolCalls)+1),
+				"id":   fmt.Sprintf("call_media_%d", len(toolCalls)+1),
 				"type": chatRoleFunction,
 				"function": apitypes.JSONObject{
 					"name":      "emit_media",
@@ -453,8 +486,10 @@ func mapGeminiUsageToOpenAI(raw map[string]any) (apitypes.JSONObject, error) {
 	if err := usage.FromMap(raw); err != nil {
 		return nil, err
 	}
-	promptTokens := usage.PromptTokenCount
-	completionTokens := 0
+	// toolUsePromptTokenCount is a separate additive input component (not in promptTokenCount);
+	// include it in prompt_tokens to match OpenAI semantics where all input tokens are prompt_tokens.
+	promptTokens := usage.PromptTokenCount + usage.ToolUsePromptTokenCount
+	var completionTokens int
 	totalTokens := usage.TotalTokenCount
 	cachedTokens := usage.CachedContentTokenCount
 	if totalTokens > 0 {
@@ -467,18 +502,33 @@ func mapGeminiUsageToOpenAI(raw map[string]any) (apitypes.JSONObject, error) {
 		completionTokens = 0
 	}
 
-	out := apitypes.JSONObject{
-		"prompt_tokens":     usage.PromptTokenCount,
-		"completion_tokens": completionTokens,
-		"total_tokens":      totalTokens,
-		"prompt_tokens_details": apitypes.JSONObject{
-			"cached_tokens": cachedTokens,
-		},
+	// prompt_tokens_details: OpenAI breakdown is additive —
+	// cached_tokens + image_tokens + audio_tokens (+ text remainder) = prompt_tokens.
+	// image/audio are NET (non-cached) counts; cached_tokens is the complement.
+	// text_tokens is not a standard chat.completions field; VIDEO has no OpenAI equivalent.
+	promptDetails := apitypes.JSONObject{"cached_tokens": cachedTokens}
+	if v := modalityTokenCount(usage.PromptTokensDetails, "AUDIO") + modalityTokenCount(usage.ToolUsePromptTokensDetails, "AUDIO") - modalityTokenCount(usage.CacheTokensDetails, "AUDIO"); v > 0 {
+		promptDetails["audio_tokens"] = v
 	}
-	if usage.ThoughtsTokenCount > 0 {
-		out["completion_tokens_details"] = apitypes.JSONObject{
-			"reasoning_tokens": usage.ThoughtsTokenCount,
-		}
+	if v := modalityTokenCount(usage.PromptTokensDetails, "IMAGE") + modalityTokenCount(usage.ToolUsePromptTokensDetails, "IMAGE") - modalityTokenCount(usage.CacheTokensDetails, "IMAGE"); v > 0 {
+		promptDetails["image_tokens"] = v
+	}
+	// completion_tokens_details: reasoning_tokens, audio_tokens, and image_tokens are included
+	// so callers can identify how many completion tokens were spent on each modality.
+	// text_tokens is not a standard chat.completions field; VIDEO has no OpenAI equivalent.
+	completionDetails := apitypes.JSONObject{"reasoning_tokens": usage.ThoughtsTokenCount}
+	if v := modalityTokenCount(usage.CandidatesTokensDetails, "AUDIO"); v > 0 {
+		completionDetails["audio_tokens"] = v
+	}
+	if v := modalityTokenCount(usage.CandidatesTokensDetails, "IMAGE"); v > 0 {
+		completionDetails["image_tokens"] = v
+	}
+	out := apitypes.JSONObject{
+		"prompt_tokens":             promptTokens,
+		"completion_tokens":         completionTokens,
+		"total_tokens":              totalTokens,
+		"prompt_tokens_details":     promptDetails,
+		"completion_tokens_details": completionDetails,
 	}
 	return out, nil
 }
@@ -597,6 +647,17 @@ func mapOpenAIFinishToGemini(finish string) string {
 	default:
 		return "STOP"
 	}
+}
+
+// encodeGeminiToolCallID encodes a Gemini functionCall id and an optional thoughtSignature
+// into a single OpenAI tool_calls id. '|' is used as separator because it is not a valid
+// base64 character, so it cannot appear in a thoughtSignature value.
+// If thoughtSignature is empty the id is returned unchanged for backward compatibility.
+func encodeGeminiToolCallID(id, thoughtSignature string) string {
+	if thoughtSignature == "" {
+		return id
+	}
+	return id + "|" + thoughtSignature
 }
 
 func mapGeminiFinishToOpenAI(finish string, hasToolCalls bool) string {

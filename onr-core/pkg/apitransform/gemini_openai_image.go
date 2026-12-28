@@ -2,6 +2,7 @@ package apitransform
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,12 +40,104 @@ var geminiImageAspectRatios = map[string]string{
 	"21:9":      "21:9",
 }
 
-func geminiImageIsGemini3Model(model string) bool {
-	return strings.HasPrefix(model, "gemini-3")
+// GeminiModelKind captures the parsed properties of a Gemini model ID that
+// drive capability decisions. Parse once with ParseGeminiModelKind and pass
+// through; do not re-parse the model string in downstream helpers.
+//
+// Two distinct naming schemes exist, both resolved to major and minor:
+//   - gemini-{major}.{minor}-{variant}: major and minor are the version numbers.
+//   - gemini-nano-banana-{major}.*: major is the series version; minor is 0.
+//
+// major == 0 means the version token is non-numeric or absent. IsGemini
+// distinguishes gemini models with an unparseable version from non-gemini models
+// where no gemini prefix matched at all. IsModern returns false for major == 0.
+type GeminiModelKind struct {
+	isGemini bool // true when a gemini- or gemini-nano-banana- prefix was found
+	major    int  // major version; 0 when unparseable
+	minor    int  // minor version; 0 when absent or unparseable
+	isLite   bool // true when the name contains -lite
+	isPro    bool // true when the name contains -pro (pro variants have restricted thinking levels)
 }
 
-func geminiImageSupports4K(model string) bool {
-	return strings.HasPrefix(model, "gemini-3-pro-image")
+// geminiCodenameMajors maps pure-codename Gemini variants (no numeric version prefix)
+// to their implied major version. Used when strconv.Atoi fails on the version token,
+// e.g. "gemini-helium" where the suffix is just the codename.
+var geminiCodenameMajors = map[string]int{
+	"helium": 4,
+}
+
+// ParseGeminiModelKind parses model (compared case-insensitively) into a
+// GeminiModelKind. model should be the raw upstream model ID, already trimmed.
+//
+// The version token is extracted by cutting at the first "-" after the prefix,
+// then split on the first "." only — only the "major.minor" format is recognised.
+// A three-part version like "3.1.1" yields major=3, minor=0 because Atoi("1.1")
+// fails; the patch component is silently ignored and minor falls back to 0.
+// Pure codenames (e.g. "gemini-helium") are resolved via geminiCodenameMajors;
+// unrecognised names leave major=0 and IsModern()=false.
+func ParseGeminiModelKind(model string) GeminiModelKind {
+	lower := strings.ToLower(model)
+	k := GeminiModelKind{
+		isLite: strings.Contains(lower, "-lite"),
+		isPro:  strings.Contains(lower, "-pro"),
+	}
+	geminiSuffix, ok := strings.CutPrefix(lower, "gemini-nano-banana-")
+	if !ok {
+		geminiSuffix, ok = strings.CutPrefix(lower, "gemini-")
+	}
+	if ok {
+		k.isGemini = true
+		versionToken, _, _ := strings.Cut(geminiSuffix, "-")
+		majorText, minorText, _ := strings.Cut(versionToken, ".")
+		k.major, _ = strconv.Atoi(majorText)
+		k.minor, _ = strconv.Atoi(minorText)
+		if k.major == 0 {
+			k.major = geminiCodenameMajors[majorText]
+		}
+	}
+	return k
+}
+
+// IsGemini reports whether the model has a gemini or gemini-nano-banana prefix.
+// A model can be gemini with major == 0 when the version token is non-numeric.
+func (k GeminiModelKind) IsGemini() bool { return k.isGemini }
+
+// Major returns the parsed major version number. 0 means the version is
+// unparseable; callers should check IsGemini first to distinguish non-gemini
+// models (IsGemini == false) from gemini models with an unknown version.
+func (k GeminiModelKind) Major() int { return k.major }
+
+// Minor returns the parsed minor version number, or 0 when absent or unparseable.
+func (k GeminiModelKind) Minor() int { return k.minor }
+
+// IsPro reports whether the model name contains -pro. Pro variants of modern Gemini
+// models only support LOW and HIGH thinking levels (not MEDIUM).
+func (k GeminiModelKind) IsPro() bool { return k.isPro }
+
+// IsModern reports whether the model is a confirmed modern Gemini (major >= 3,
+// covering gemini-3+ and nano-banana-3+). Returns false for non-gemini and
+// unparseable IDs (major == 0).
+func (k GeminiModelKind) IsModern() bool {
+	return k.major >= 3
+}
+
+// supports4KHighest reports whether 4K is the highest image size the model supports.
+// All modern Gemini non-lite variants (major >= 3) support 4K; lite variants are capped at 1K.
+func (k GeminiModelKind) supports4KHighest() bool {
+	return k.IsModern() && !k.isLite
+}
+
+// supportsImageConfig reports whether the model accepts the imageConfig block
+// (aspectRatio and imageSize parameters). This covers Gemini 3+ and Gemini 2.5
+// non-lite; lite Gemini 2.5 and all older models reject size/quality at
+// validation time.
+//
+// Gemini 2.5 non-lite (major == 2, minor >= 5) accepts imageConfig but its
+// imageSize is capped at 1K — the API silently ignores higher values. Use
+// supportsImageConfig to decide whether to include the imageConfig block;
+// use geminiImageSize (which checks supports4KHighest) to pick the tier.
+func (k GeminiModelKind) supportsImageConfig() bool {
+	return k.IsModern() || (k.major == 2 && k.minor >= 5 && !k.isLite)
 }
 
 // geminiImageNormalizeSize lowercases, trims and removes spaces from an OpenAI
@@ -66,15 +159,15 @@ func geminiImageAspectRatio(size string) string {
 // validateGeminiImagePrompt, validateGeminiImageCount,
 // validateGeminiImageResponseFormat and validateGeminiImageModelOptions:
 // prompt is required, n must be <= 1, response_format "url" is rejected (other
-// values pass), and size/quality are model-conditional — gemini-3 accepts known
-// aspect ratios and standard/hd quality, models below 3.0 accept neither.
+// values pass), and size/quality are model-conditional — modern models accept
+// known aspect ratios and standard/hd quality, older models accept neither.
 //
 // response_format and quality are compared case-insensitively. The Go adaptor
 // compares them verbatim, which lets "URL" through and silently downgrades the
 // client to b64_json; rejecting it here is a deliberate tightening.
 // Rejections carry the Go adaptor's error code and the offending parameter, so
 // a client sees the same code on both routes.
-func validateGeminiImageOptions(model, prompt, size, quality, responseFormat string, n int) error {
+func validateGeminiImageOptions(kind GeminiModelKind, prompt, size, quality, responseFormat string, n int) error {
 	if prompt == "" {
 		return newRequestMappingError(CodeRequestPromptMissing, "prompt", "prompt is required")
 	}
@@ -86,7 +179,10 @@ func validateGeminiImageOptions(model, prompt, size, quality, responseFormat str
 			"response_format 'url' is not supported for this channel")
 	}
 	normalizedQuality := strings.ToLower(quality)
-	if geminiImageIsGemini3Model(model) {
+	// supportsImageConfig covers Gemini 3+ and Gemini 2.5 non-lite; both share
+	// the same imageConfig parameter set. Nano-banana 3 also accepts 1:4, 4:1,
+	// 1:8, 8:1 aspect ratios not in our map; clients using those get a rejection.
+	if kind.supportsImageConfig() {
 		if size != "" {
 			if _, ok := geminiImageAspectRatios[geminiImageNormalizeSize(size)]; !ok {
 				return newRequestMappingError(CodeRequestSizeNotSupported, "size",
@@ -99,33 +195,42 @@ func validateGeminiImageOptions(model, prompt, size, quality, responseFormat str
 		}
 		return nil
 	}
+	// Models below Gemini 2.5 (major < 2 or major == 2 with minor < 5) and
+	// Gemini 2.5 lite do not accept imageConfig; reject early so the client gets a
+	// typed error rather than an opaque upstream failure.
 	if size != "" {
 		return newRequestMappingError(CodeRequestSizeNotSupported, "size",
-			"size/aspect_ratio is not supported for Gemini models below 3.0")
+			"size/aspect_ratio is not supported for this Gemini model")
 	}
 	if quality != "" {
 		return newRequestMappingError(CodeRequestInvalidParameter, "quality",
-			"quality is not supported for Gemini models below 3.0")
+			"quality is not supported for this Gemini model")
 	}
 	return nil
 }
 
-// geminiImageSize maps OpenAI quality to a Gemini image size: hd -> 4K (only
-// gemini-3-pro-image) or 2K, otherwise 1K.
-func geminiImageSize(model, quality string) string {
-	if strings.ToLower(strings.TrimSpace(quality)) == "hd" {
-		if geminiImageSupports4K(model) {
-			return "4K"
-		}
-		return "2K"
+// geminiImageSize maps OpenAI quality to a Gemini image size using the
+// pre-parsed kind. The OpenAI quality enum has only two values (standard and hd),
+// so the mapping selects the highest tier the model supports for hd:
+//   - hd + non-lite modern (Gemini 3+) → 4K
+//   - hd + anything else               → 1K
+//   - standard (or any other quality)  → 1K
+//
+// Gemini 2.5 non-lite models accept imageConfig (see supportsImageConfig) but
+// their imageSize is capped at 1K — the API silently ignores higher values, so
+// hd on Gemini 2.5 also resolves to 1K. Nano-banana 3 supports 8K, but we cap
+// at 4K because the OpenAI quality enum has no higher tier.
+func geminiImageSize(kind GeminiModelKind, quality string) string {
+	if strings.ToLower(strings.TrimSpace(quality)) == "hd" && kind.supports4KHighest() {
+		return "4K"
 	}
 	return "1K"
 }
 
-// mapOpenAIImagesToGeminiGenerateContentRequest builds a Gemini generateContent
+// MapOpenAIImagesToGeminiGenerateContentRequest builds a Gemini generateContent
 // request from an OpenAI images.generations request root. It mirrors the relay
 // Go adaptor's convertImageRequest: prompt -> contents[].parts[].text,
-// n -> candidateCount, and (gemini-3 only) size/quality -> imageConfig plus
+// n -> candidateCount, and (modern models only) size/quality -> imageConfig plus
 // TEXT+IMAGE response modalities. Safety settings are left unset (matching the
 // Go default when GeminiSafetySetting is empty); operators can inject them via
 // json_ops when needed. It also replicates the adaptor's model-conditional
@@ -139,7 +244,8 @@ func MapOpenAIImagesToGeminiGenerateContentRequest(root apitypes.JSONObject) (*a
 	quality := strings.TrimSpace(jsonutil.CoerceString(root["quality"]))
 	responseFormat := strings.TrimSpace(jsonutil.CoerceString(root["response_format"]))
 	n := jsonutil.CoerceInt(root["n"])
-	if err := validateGeminiImageOptions(model, strings.TrimSpace(prompt), size, quality, responseFormat, n); err != nil {
+	kind := ParseGeminiModelKind(model)
+	if err := validateGeminiImageOptions(kind, strings.TrimSpace(prompt), size, quality, responseFormat, n); err != nil {
 		return nil, err
 	}
 
@@ -151,11 +257,11 @@ func MapOpenAIImagesToGeminiGenerateContentRequest(root apitypes.JSONObject) (*a
 	if n > 0 {
 		req.GenerationConfig.CandidateCount = n
 	}
-	if geminiImageIsGemini3Model(model) {
+	if kind.supportsImageConfig() {
 		req.GenerationConfig.ResponseModalities = []string{"TEXT", "IMAGE"}
 		req.GenerationConfig.ImageConfig = &apitypes.ImageConfig{
 			AspectRatio: geminiImageAspectRatio(size),
-			ImageSize:   geminiImageSize(model, quality),
+			ImageSize:   geminiImageSize(kind, quality),
 		}
 	}
 	return req, nil
@@ -227,14 +333,19 @@ func MapGeminiGenerateContentToOpenAIImagesResponseObject(root apitypes.JSONObje
 // mapGeminiImageUsageToOpenAI derives the OpenAI images usage block from Gemini
 // usageMetadata. It deliberately does not reuse mapGeminiUsageToOpenAI:
 //
-//   - completion tokens follow the relay Go adaptor's image accounting
+//   - output_tokens follows the relay Go adaptor's image accounting
 //     (totalTokenCount - promptTokenCount, floored at 0) rather than preferring
 //     candidatesTokenCount, so DSL and Go routes bill the same amount for
 //     gemini-3 responses that carry thoughts tokens.
-//   - the IMAGE modality entry of candidatesTokensDetails is surfaced as
-//     output_tokens_details.image_tokens. Metrics are extracted after resp_map,
-//     so anything not copied here is unavailable to usage_fact rules; this is
-//     the field the openai_images_generations usage_mode preset reads.
+//   - input_tokens_details is populated from cachedContentTokenCount and
+//     promptTokensDetails IMAGE/TEXT modality counts; meaningful for image edits
+//     where the input contains image bytes.
+//   - output_tokens_details surfaces candidatesTokensDetails IMAGE and thoughts.
+//     Metrics are extracted after resp_map, so anything not copied here is
+//     unavailable to usage_fact rules.
+//   - field names follow the OpenAI images API convention (input_tokens /
+//     output_tokens) rather than the chat.completions convention
+//     (prompt_tokens / completion_tokens).
 func mapGeminiImageUsageToOpenAI(raw map[string]any) (apitypes.JSONObject, error) {
 	if raw == nil {
 		return nil, nil
@@ -243,24 +354,49 @@ func mapGeminiImageUsageToOpenAI(raw map[string]any) (apitypes.JSONObject, error
 	if err := usage.FromMap(raw); err != nil {
 		return nil, err
 	}
-	completionTokens := usage.TotalTokenCount - usage.PromptTokenCount
-	if completionTokens < 0 {
-		completionTokens = 0
+	// toolUsePromptTokenCount is a separate additive input component; include it in
+	// input_tokens to match OpenAI semantics where all input tokens are input_tokens.
+	inputTokens := usage.PromptTokenCount + usage.ToolUsePromptTokenCount
+	outputTokens := usage.TotalTokenCount - inputTokens
+	if outputTokens < 0 {
+		outputTokens = 0
 	}
 	out := apitypes.JSONObject{
-		"prompt_tokens":     usage.PromptTokenCount,
-		"completion_tokens": completionTokens,
-		"total_tokens":      usage.TotalTokenCount,
+		"input_tokens":  inputTokens,
+		"output_tokens": outputTokens,
+		"total_tokens":  usage.TotalTokenCount,
 	}
-	details := apitypes.JSONObject{}
+	// input_tokens_details: OpenAI images API defines image_tokens and text_tokens.
+	// cached_tokens is not in the OpenAI spec but is included to surface Gemini cache
+	// information; image/text are NET (non-cached) so that image+text+cached=input_tokens.
+	inputDetails := apitypes.JSONObject{}
+	if usage.CachedContentTokenCount > 0 {
+		inputDetails["cached_tokens"] = usage.CachedContentTokenCount
+	}
+	if imageTokens := modalityTokenCount(usage.PromptTokensDetails, "IMAGE") + modalityTokenCount(usage.ToolUsePromptTokensDetails, "IMAGE") - modalityTokenCount(usage.CacheTokensDetails, "IMAGE"); imageTokens > 0 {
+		inputDetails["image_tokens"] = imageTokens
+	}
+	if textTokens := modalityTokenCount(usage.PromptTokensDetails, "TEXT") + modalityTokenCount(usage.ToolUsePromptTokensDetails, "TEXT") - modalityTokenCount(usage.CacheTokensDetails, "TEXT"); textTokens > 0 {
+		inputDetails["text_tokens"] = textTokens
+	}
+	if len(inputDetails) > 0 {
+		out["input_tokens_details"] = inputDetails
+	}
+	// output_tokens_details: OpenAI images API defines image_tokens and text_tokens.
+	// reasoning_tokens is not an OpenAI images API spec field, but is included here
+	// so usage_fact billing rules can read thoughts tokens from the response map.
+	outputDetails := apitypes.JSONObject{}
 	if imageTokens := modalityTokenCount(usage.CandidatesTokensDetails, "IMAGE"); imageTokens > 0 {
-		details["image_tokens"] = imageTokens
+		outputDetails["image_tokens"] = imageTokens
+	}
+	if textTokens := modalityTokenCount(usage.CandidatesTokensDetails, "TEXT"); textTokens > 0 {
+		outputDetails["text_tokens"] = textTokens
 	}
 	if usage.ThoughtsTokenCount > 0 {
-		details["reasoning_tokens"] = usage.ThoughtsTokenCount
+		outputDetails["reasoning_tokens"] = usage.ThoughtsTokenCount
 	}
-	if len(details) > 0 {
-		out["output_tokens_details"] = details
+	if len(outputDetails) > 0 {
+		out["output_tokens_details"] = outputDetails
 	}
 	return out, nil
 }

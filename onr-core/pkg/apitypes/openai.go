@@ -3544,8 +3544,7 @@ func (r *OpenAIResponsesResponse) FromMap(m map[string]any) error {
 	if err != nil {
 		return err
 	}
-	r.Error, err = decodeGeminiErrorPtrFromMapField(m, "error")
-	if err != nil {
+	if err = decodePtrFromMapField(m, "error", &r.Error); err != nil {
 		return err
 	}
 	r.Metadata, err = mapStringStringValue(m, "metadata")
@@ -3692,8 +3691,7 @@ func (r *OpenAIResponsesStreamResponse) FromMap(m map[string]any) error {
 	if err != nil {
 		return err
 	}
-	r.Error, err = decodeGeminiErrorPtrFromMapField(m, "error")
-	if err != nil {
+	if err = decodePtrFromMapField(m, "error", &r.Error); err != nil {
 		return err
 	}
 	r.Usage, err = decodeOpenAIResponsesUsagePtrFromMapField(m, "usage")

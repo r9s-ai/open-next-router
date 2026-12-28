@@ -159,6 +159,27 @@ func TestClosedSourceProfileForAPIModelFallsBackByRoute(t *testing.T) {
 			wantModelPart: "gemini-3-flash-preview",
 		},
 		{
+			name:          "gemini 4 generate",
+			api:           apiGeminiGenerateContent,
+			model:         "gemini-4-neon",
+			wantAPI:       apiGeminiGenerateContent,
+			wantModelPart: "gemini-3-flash-preview",
+		},
+		{
+			name:          "future gemini stream",
+			api:           apiGeminiStreamGenerateContent,
+			model:         "gemini-5-pro",
+			wantAPI:       apiGeminiStreamGenerateContent,
+			wantModelPart: "gemini-3-flash-preview",
+		},
+		{
+			name:          "unknown gemini version",
+			api:           apiGeminiGenerateContent,
+			model:         "gemini-future",
+			wantAPI:       apiGeminiGenerateContent,
+			wantModelPart: "gemini-3-flash-preview",
+		},
+		{
 			name:          "gemini default",
 			api:           apiGeminiGenerateContent,
 			model:         "unknown-model",

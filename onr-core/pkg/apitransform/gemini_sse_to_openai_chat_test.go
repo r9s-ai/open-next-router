@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/r9s-ai/open-next-router/onr-core/pkg/apitypes"
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslconfig"
 )
 
@@ -37,6 +38,84 @@ func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_Basic(t *testing.T) {
 // TestTransformGeminiSSEToOpenAIChatCompletionsSSE_TooManyLinesPerEvent verifies that
 // the Gemini transform returns ErrSSETooManyLines when a single event carries more data:
 // lines than MaxSSELinesPerEvent.
+// TestTransformGeminiSSEToOpenAIChatCompletionsSSE_ToolUsePromptTokens verifies that
+// toolUsePromptTokenCount is included in prompt_tokens and not leaked into completion_tokens
+// in the streaming (SSE) path.
+func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_ToolUsePromptTokens(t *testing.T) {
+	// Gemini: prompt=10, toolUsePrompt=25, candidates=50, total=85
+	in := "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]," +
+		"\"usageMetadata\":{\"promptTokenCount\":10,\"toolUsePromptTokenCount\":25,\"candidatesTokenCount\":50,\"totalTokenCount\":85}}\n\n"
+
+	var out bytes.Buffer
+	if err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	s := out.String()
+	// prompt_tokens must be 10+25=35, not 10; completion_tokens must be 50, not 75
+	if !containsAll(s, `"prompt_tokens":35`, `"completion_tokens":50`, `"total_tokens":85`) {
+		t.Fatalf("toolUsePromptTokenCount not counted in SSE prompt_tokens: %s", s)
+	}
+}
+
+// TestTransformGeminiSSEToOpenAIChatCompletionsSSE_ParallelToolCallsAcrossEvents verifies
+// that two distinct function calls arriving in separate SSE events (each at part index 0)
+// receive distinct, incrementing tool_calls indices (0 and 1) rather than both colliding
+// at index 0. It also checks that Gemini-provided IDs are preserved in the output.
+func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_ParallelToolCallsAcrossEvents(t *testing.T) {
+	// Two separate events, each carrying one functionCall at part position 0.
+	in := "" +
+		"data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"args\":{\"city\":\"Boston\"},\"id\":\"call_1\"}}]}}]}\n\n" +
+		"data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"args\":{\"city\":\"Paris\"},\"id\":\"call_2\"}}]},\"finishReason\":\"STOP\"}]}\n\n"
+
+	var out bytes.Buffer
+	if err := TransformGeminiSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	s := out.String()
+
+	// Both calls must appear; each must carry the right Gemini ID.
+	if !containsAll(s, `"call_1"`, `"call_2"`) {
+		t.Fatalf("expected both call IDs; got: %s", s)
+	}
+
+	// Extract tool_calls index values and verify they are 0 and 1 (not both 0).
+	if strings.Count(s, `"index":0`) < 1 {
+		t.Fatalf("expected at least one index:0; got: %s", s)
+	}
+	if !strings.Contains(s, `"index":1`) {
+		t.Fatalf("expected index:1 for second call (parallel calls must have distinct indices); got: %s", s)
+	}
+}
+
+// TestGeminiPartsToContentAndToolCalls_RandomFallbackID verifies that when a part has
+// no Gemini-provided functionCall.ID, a non-empty random id is generated and sequential
+// indices are assigned correctly.
+func TestGeminiPartsToContentAndToolCalls_RandomFallbackID(t *testing.T) {
+	t.Parallel()
+
+	parts := []apitypes.Part{
+		{FunctionCall: &apitypes.FunctionCall{FunctionName: "lookup"}},
+		{FunctionCall: &apitypes.FunctionCall{FunctionName: "lookup"}},
+	}
+	next := 0
+	_, toolCalls := geminiPartsToContentAndToolCalls(parts, &next)
+
+	if len(toolCalls) != 2 {
+		t.Fatalf("expected 2 tool calls, got %d", len(toolCalls))
+	}
+	id0 := toolCalls[0].(apitypes.JSONObject)["id"].(string)
+	id1 := toolCalls[1].(apitypes.JSONObject)["id"].(string)
+	if id0 == "" || id1 == "" {
+		t.Fatalf("expected non-empty ids, got %q and %q", id0, id1)
+	}
+	if id0 == id1 {
+		t.Fatalf("random ids collided: both %q", id0)
+	}
+	if next != 2 {
+		t.Fatalf("counter after 2 calls = %d, want 2", next)
+	}
+}
+
 func TestTransformGeminiSSEToOpenAIChatCompletionsSSE_TooManyLinesPerEvent(t *testing.T) {
 	orig := dslconfig.MaxSSELinesPerEvent
 	dslconfig.MaxSSELinesPerEvent = 1

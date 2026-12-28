@@ -36,8 +36,8 @@ provider "gemini" {
 
   match api = "images.generations" {
     metrics {
-      usage_fact input token path="$.usage.prompt_tokens";
-      usage_fact output token path="$.usage.completion_tokens";
+      usage_fact input token path="$.usage.input_tokens";
+      usage_fact output token path="$.usage.output_tokens";
       usage_fact output.image token path="$.usage.output_tokens_details.image_tokens";
       usage_fact image.generate image source="response" count_path="$.data[*]";
     }
@@ -203,9 +203,11 @@ func TestE2EMock_ImagesGenerations_Gemini_RejectedRequest(t *testing.T) {
 			apitransform.CodeRequestNOutOfRange, "n"},
 		{"prompt_missing", `{"model":"gemini-3-pro-image"}`,
 			apitransform.CodeRequestPromptMissing, "prompt"},
-		{"size_below_gemini3", `{"model":"gemini-2.5-flash-image","prompt":"x","size":"1024x1024"}`,
+		{"size_below_gemini25", `{"model":"gemini-2.0-flash-image","prompt":"x","size":"1024x1024"}`,
 			apitransform.CodeRequestSizeNotSupported, "size"},
-		{"quality_below_gemini3", `{"model":"gemini-2.5-flash-image","prompt":"x","quality":"hd"}`,
+		{"quality_below_gemini25", `{"model":"gemini-2.0-flash-image","prompt":"x","quality":"hd"}`,
+			apitransform.CodeRequestInvalidParameter, "quality"},
+		{"gemini25_bad_quality", `{"model":"gemini-2.5-flash-image","prompt":"x","quality":"ultra"}`,
 			apitransform.CodeRequestInvalidParameter, "quality"},
 		{"unsupported_aspect", `{"model":"gemini-3-pro-image","prompt":"x","size":"999x999"}`,
 			apitransform.CodeRequestSizeNotSupported, "size"},

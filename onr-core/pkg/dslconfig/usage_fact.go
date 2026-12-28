@@ -98,6 +98,7 @@ var defaultUsageDimensionRegistry = NewUsageDimensionRegistry(
 	UsageDimension{Dimension: "server_tool.code_interpreter", Unit: "call"},
 	UsageDimension{Dimension: "server_tool.file_search", Unit: "call"},
 	UsageDimension{Dimension: "server_tool.pdf_understanding", Unit: "call"},
+	UsageDimension{Dimension: "server_tool.google_maps", Unit: "call"},
 	UsageDimension{Dimension: "image.generate", Unit: "image"},
 	UsageDimension{Dimension: "image.edit", Unit: "image"},
 	UsageDimension{Dimension: "image.variation", Unit: "image"},
