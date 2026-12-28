@@ -216,9 +216,10 @@ func (h *finishReasonSSEHandler) OnSSEEventDataJSON(event string, payload []byte
 	// Anthropic-protocol frames without "event:" lines) emit only "data:" lines. When no
 	// SSE event name is present, promote the "type" field to the event identifier if it
 	// looks like a qualified event name (contains a dot, e.g. "response.completed") OR
-	// explicitly matches a configured rule's event name (e.g. "message_delta"). Plain
-	// generic labels that match neither criterion (e.g. "response") are not promoted so
-	// that event_optional=true rules can still fire against those frames.
+	// explicitly matches a configured rule's event name. Rule events may be pipe-separated
+	// (e.g. "message_delta|message_stop"), so "message_delta" in $.type triggers promotion
+	// when any rule carries that name. Plain generic labels matching neither criterion
+	// (e.g. "response") are not promoted so that event_optional=true rules can still fire.
 	if strings.TrimSpace(event) == "" {
 		if t, ok := root["type"].(string); ok {
 			if candidate := strings.TrimSpace(t); candidate != "" &&
@@ -286,6 +287,8 @@ func extractFinishReasonByConfiguredPaths(root map[string]any, cfg *FinishReason
 // finishReasonRuleMatchesEvent reports whether the current SSE event name satisfies the
 // rule's event filter. Delegates to matchesUsageEvent so pipe-separated event lists
 // (e.g. "message_delta|message_stop") are handled consistently with the usage side.
+// An empty rule.Event is a wildcard that matches any event (including the empty string).
+// rule.EventOptional additionally allows the rule to fire when no event name is present.
 func finishReasonRuleMatchesEvent(rule finishReasonPathConfig, event string) bool {
 	return matchesUsageEvent(event, rule.Event, rule.EventOptional)
 }
