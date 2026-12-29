@@ -151,7 +151,7 @@ func (s *claudeSSEToChatState) handleContentBlockDelta(msg *apitypes.ClaudeStrea
 	switch strings.TrimSpace(msg.Delta.Type) {
 	case "text_delta":
 		text := msg.Delta.Text
-		if strings.TrimSpace(text) == "" {
+		if text == "" {
 			return nil
 		}
 		choice := apitypes.JSONObject{
