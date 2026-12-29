@@ -232,6 +232,73 @@ func TestTransformClaudeMessagesSSEToOpenAIChatCompletionsSSE_StopDetails(t *tes
 	}
 }
 
+func TestTransformClaudeMessagesSSEToOpenAIChatCompletionsSSE_WhitespaceOnlyDeltaPreserved(t *testing.T) {
+	// Regression: whitespace-only deltas (paragraph breaks, list newlines, code
+	// indentation) were previously dropped because the check used
+	// strings.TrimSpace(text) == "" instead of text == "".
+	in := strings.Join([]string{
+		"event: message_start",
+		`data: {"type":"message_start","message":{"id":"msg_ws_1","model":"claude-sonnet-4-6"}}`,
+		"",
+		"event: content_block_delta",
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}`,
+		"",
+		"event: content_block_delta",
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"\n\n"}}`,
+		"",
+		"event: content_block_delta",
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"World"}}`,
+		"",
+		"event: message_delta",
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}`,
+		"",
+		"event: message_stop",
+		`data: {"type":"message_stop"}`,
+		"",
+	}, "\n")
+
+	var out bytes.Buffer
+	if err := TransformClaudeMessagesSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out); err != nil {
+		t.Fatalf("transform error: %v", err)
+	}
+	s := out.String()
+	if !containsAll(s, `"content":"Hello"`, `"content":"\n\n"`, `"content":"World"`) {
+		t.Fatalf("whitespace-only delta must be preserved; got: %s", s)
+	}
+}
+
+func TestTransformClaudeMessagesSSEToOpenAIChatCompletionsSSE_EmptyTextDeltaSkipped(t *testing.T) {
+	in := strings.Join([]string{
+		"event: message_start",
+		`data: {"type":"message_start","message":{"id":"msg_empty_1","model":"claude-sonnet-4-6"}}`,
+		"",
+		"event: content_block_delta",
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}`,
+		"",
+		"event: content_block_delta",
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`,
+		"",
+		"event: message_delta",
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}`,
+		"",
+		"event: message_stop",
+		`data: {"type":"message_stop"}`,
+		"",
+	}, "\n")
+
+	var out bytes.Buffer
+	if err := TransformClaudeMessagesSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out); err != nil {
+		t.Fatalf("transform error: %v", err)
+	}
+	s := out.String()
+	if strings.Count(s, `"content":`) != 1 { // only the "hi" chunk; empty delta must not emit a chunk
+		t.Fatalf("empty text delta must not emit a chunk; got: %s", s)
+	}
+	if !strings.Contains(s, `"content":"hi"`) {
+		t.Fatalf("non-empty delta must still appear; got: %s", s)
+	}
+}
+
 func TestTransformClaudeMessagesSSEToOpenAIChatCompletionsSSE_UnknownTypeIgnored(t *testing.T) {
 	in := strings.Join([]string{
 		"event: message_start",
