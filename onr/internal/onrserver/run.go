@@ -330,7 +330,7 @@ func reloadRuntime(cfg *config.Config, st *state, reg *dslconfig.Registry, pclie
 }
 
 // logSkippedProviders emits a warning for each provider file skipped during load or reload.
-// logger may be nil (no-op). providersPath, skipped, and skippedReasons are used verbatim.
+// logger must not be nil. providersPath, skipped, and skippedReasons are used verbatim.
 // reloading distinguishes the log phase label ("load" vs "reload").
 func logSkippedProviders(logger *logx.SystemLogger, providersPath string, skipped []string, skippedReasons map[string]string, reloading bool) {
 	if len(skipped) == 0 {
@@ -380,7 +380,7 @@ func logStartupSummary(logger *logx.SystemLogger, cfg *config.Config, cfgPath st
 }
 
 // logReloadFailed emits an error log when a reload fails. No-ops when err is nil.
-// logger may be nil (no-op). source is the reload trigger identifier (e.g. "signal", "fswatch").
+// logger must not be nil. source is the reload trigger identifier (e.g. "signal", "fswatch").
 func logReloadFailed(logger *logx.SystemLogger, source string, err error) {
 	if err == nil {
 		return
