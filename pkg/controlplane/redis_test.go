@@ -49,6 +49,17 @@ func TestNewClientIsNonNilAndCloseSucceeds(t *testing.T) {
 	}
 }
 
+// TestPingSucceeds verifies that Ping succeeds against a reachable Redis instance.
+// ctx is passed as context.Background() — a non-nil context — which documents
+// that the removed "if ctx == nil" guard in Ping was dead: all production callers
+// supply context.Background() or a live request context.
+func TestPingSucceeds(t *testing.T) {
+	c := newTestClient(t)
+	if err := c.Ping(context.Background()); err != nil {
+		t.Fatalf("Ping: err=%v", err)
+	}
+}
+
 func TestAccessKeyRoundTripAndRevoke(t *testing.T) {
 	c := newTestClient(t)
 	secret, err := NewAccessKeySecret()
