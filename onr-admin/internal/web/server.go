@@ -267,10 +267,10 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
-// Close closes the admin service (and its Redis connection). s may be nil (no-op).
-// s must not be nil.
+// Close closes the admin service (and its Redis connection). s must not be nil.
+// No-op when no config was supplied at construction time (s.service is nil).
 func (s *Server) Close() error {
-	if s == nil || s.service == nil {
+	if s.service == nil {
 		return nil
 	}
 	return s.service.Close()

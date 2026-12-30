@@ -33,10 +33,9 @@ func (c *checkList) Set(value string) error {
 }
 
 // String implements flag.Value by returning the comma-joined list of check names.
-// Returns "" when c is nil or empty.
-// c must not be nil.
+// Returns "" when the list is empty. c must not be nil.
 func (c *checkList) String() string {
-	if c == nil || len(*c) == 0 {
+	if len(*c) == 0 {
 		return ""
 	}
 	return strings.Join(*c, ",")

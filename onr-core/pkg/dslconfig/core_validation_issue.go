@@ -11,7 +11,7 @@ type ValidationIssue struct {
 
 // Error returns the underlying error message.
 // Safe to call on a nil *ValidationIssue; returns "" in that case.
-// e must not be nil.
+// Also returns "" when e.Err is nil.
 func (e *ValidationIssue) Error() string {
 	if e == nil || e.Err == nil {
 		return ""
@@ -21,7 +21,6 @@ func (e *ValidationIssue) Error() string {
 
 // Unwrap returns the wrapped error for errors.As/errors.Is unwrapping.
 // Safe to call on a nil *ValidationIssue; returns nil in that case.
-// e must not be nil.
 func (e *ValidationIssue) Unwrap() error {
 	if e == nil {
 		return nil

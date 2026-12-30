@@ -61,31 +61,23 @@ func New(cfgPath string) (*Service, error) {
 	return s, nil
 }
 
-// Close closes the control-plane Redis client. s may be nil (no-op).
-// s must not be nil.
+// Close closes the control-plane Redis client. s must not be nil.
+// No-op when Redis is disabled (s.cp is nil).
 func (s *Service) Close() error {
-	if s == nil || s.cp == nil {
+	if s.cp == nil {
 		return nil
 	}
 	return s.cp.Close()
 }
 
-// Config returns the loaded config. Returns nil when s is nil.
-// s must not be nil.
+// Config returns the loaded config. s must not be nil.
 func (s *Service) Config() *config.Config {
-	if s == nil {
-		return nil
-	}
 	return s.cfg
 }
 
 // Client returns the control-plane Redis client, which may be nil when Redis is disabled.
-// Returns nil when s is nil.
 // s must not be nil.
 func (s *Service) Client() *controlplane.Client {
-	if s == nil {
-		return nil
-	}
 	return s.cp
 }
 

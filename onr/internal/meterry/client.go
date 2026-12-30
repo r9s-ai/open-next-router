@@ -139,14 +139,12 @@ func New(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// Enabled reports whether billing is active. c may be nil.
-// c must not be nil.
-func (c *Client) Enabled() bool { return c != nil && c.cfg.Enabled }
+// Enabled reports whether billing is active. c must not be nil.
+func (c *Client) Enabled() bool { return c.cfg.Enabled }
 
-// BalanceEnabled reports whether balance enforcement is active. c may be nil.
-// c must not be nil.
+// BalanceEnabled reports whether balance enforcement is active. c must not be nil.
 func (c *Client) BalanceEnabled() bool {
-	return c != nil && c.cfg.Enabled && c.cfg.BalanceEnabled
+	return c.cfg.Enabled && c.cfg.BalanceEnabled
 }
 
 // CheckBalance returns true when subjectType/subjectID has a positive balance.
@@ -296,15 +294,17 @@ func (c *Client) fetchBalance(ctx context.Context, subjectType, subjectID string
 
 // ApplyWebhook applies a Meterry balance webhook event to the local subject
 // state and optionally propagates to Redis.
-// c may be nil (no-op). All string params are TrimSpace'd internally; raw values are accepted.
-// c must not be nil.
+// c must not be nil. All string params are TrimSpace'd internally; raw values are accepted.
 func (c *Client) ApplyWebhook(eventID, eventType, subjectType, subjectID string) error {
-	if c == nil || !c.Enabled() {
+	if !c.Enabled() {
 		return nil
 	}
 	subjectType = strings.TrimSpace(subjectType)
 	subjectID = strings.TrimSpace(subjectID)
-	err := c.state.applyWebhook(strings.TrimSpace(eventID), strings.TrimSpace(eventType), subjectType, subjectID)
+	var err error
+	if c.state != nil {
+		err = c.state.applyWebhook(strings.TrimSpace(eventID), strings.TrimSpace(eventType), subjectType, subjectID)
+	}
 	if err == nil {
 		c.invalidateBalance(subjectType, subjectID)
 		if c.cfg.ControlPlane != nil {

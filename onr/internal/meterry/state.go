@@ -60,12 +60,8 @@ func openSubjectState(dir string) (*subjectStateStore, error) {
 }
 
 // isBlocked reports whether the subject identified by subjectType and subjectID is currently blocked.
-// s may be nil (returns false). subjectType and subjectID are used verbatim (not TrimSpace'd here).
-// s must not be nil.
+// subjectType and subjectID are used verbatim (not TrimSpace'd here). s must not be nil.
 func (s *subjectStateStore) isBlocked(subjectType, subjectID string) bool {
-	if s == nil {
-		return false
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.blocked[subjectKey(subjectType, subjectID)]
@@ -75,12 +71,8 @@ func (s *subjectStateStore) isBlocked(subjectType, subjectID string) bool {
 // eventID deduplicates repeated deliveries; empty eventIDs are not deduplicated.
 // eventType controls the transition: "wallet.insufficient_balance" or "usage_limit.exhausted" blocks;
 // "wallet.balance_changed" unblocks. Unknown event types are silently ignored.
-// All string parameters are used verbatim. s may be nil (no-op).
-// s must not be nil.
+// All string parameters are used verbatim. s must not be nil.
 func (s *subjectStateStore) applyWebhook(eventID, eventType, subjectType, subjectID string) error {
-	if s == nil {
-		return nil
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if eventID != "" {

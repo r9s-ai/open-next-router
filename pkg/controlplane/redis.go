@@ -119,12 +119,8 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// Close closes the underlying Redis connection. c may be nil (no-op).
-// c must not be nil.
+// Close closes the underlying Redis connection. c must not be nil.
 func (c *Client) Close() error {
-	if c == nil || c.rdb == nil {
-		return nil
-	}
 	return c.rdb.Close()
 }
 
@@ -134,14 +130,8 @@ func (c *Client) Ping(ctx context.Context) error {
 }
 
 // withTimeout wraps fn with a context derived from ctx bounded by c.timeout.
-// ctx may be nil (falls back to context.Background). c must be non-nil with a valid rdb.
+// ctx must not be nil. c must not be nil.
 func (c *Client) withTimeout(ctx context.Context, fn func(context.Context) error) error {
-	if c == nil || c.rdb == nil {
-		return errors.New("redis client is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	callCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	return fn(callCtx)
@@ -582,10 +572,9 @@ func (c *Client) AckBilling(ctx context.Context, ids ...string) error {
 }
 
 // BillingMaxAttempts returns the maximum number of delivery attempts before a billing event is
-// dead-lettered. Defaults to 10 when c is nil or the configured value is <= 0.
-// c must not be nil.
+// dead-lettered. Defaults to 10 when the configured value is <= 0. c must not be nil.
 func (c *Client) BillingMaxAttempts() int {
-	if c == nil || c.billingMaxAttempts <= 0 {
+	if c.billingMaxAttempts <= 0 {
 		return 10
 	}
 	return c.billingMaxAttempts
@@ -594,9 +583,6 @@ func (c *Client) BillingMaxAttempts() int {
 // BillingConsumerName returns the effective consumer name used by this client.
 // c must not be nil.
 func (c *Client) BillingConsumerName() string {
-	if c == nil {
-		return ""
-	}
 	return c.billingConsumer
 }
 

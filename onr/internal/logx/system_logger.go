@@ -133,38 +133,30 @@ func isTerminalWriter(w io.Writer) bool {
 	return isatty.IsTerminal(fdw.Fd())
 }
 
-// Debug logs at debug level. l may be nil (no-op). category and msg are raw strings; fields may be nil.
-// l must not be nil.
+// Debug logs at debug level. l must not be nil. category and msg are raw strings; fields may be nil.
 func (l *SystemLogger) Debug(category string, msg string, fields map[string]any) {
 	l.log(SystemLogLevelDebug, category, msg, fields)
 }
 
-// Info logs at info level. l may be nil (no-op). category and msg are raw strings; fields may be nil.
-// l must not be nil.
+// Info logs at info level. l must not be nil. category and msg are raw strings; fields may be nil.
 func (l *SystemLogger) Info(category string, msg string, fields map[string]any) {
 	l.log(SystemLogLevelInfo, category, msg, fields)
 }
 
-// Warn logs at warn level. l may be nil (no-op). category and msg are raw strings; fields may be nil.
-// l must not be nil.
+// Warn logs at warn level. l must not be nil. category and msg are raw strings; fields may be nil.
 func (l *SystemLogger) Warn(category string, msg string, fields map[string]any) {
 	l.log(SystemLogLevelWarn, category, msg, fields)
 }
 
-// Error logs at error level. l may be nil (no-op). category and msg are raw strings; fields may be nil.
-// l must not be nil.
+// Error logs at error level. l must not be nil. category and msg are raw strings; fields may be nil.
 func (l *SystemLogger) Error(category string, msg string, fields map[string]any) {
 	l.log(SystemLogLevelError, category, msg, fields)
 }
 
-// log is the central emit method. l may be nil (no-op).
+// log is the central emit method. l must not be nil.
 // category is normalized to a known constant; unknown categories fall back to SystemCategoryServer.
 // msg and fields are raw; fields may be nil.
-// l must not be nil.
 func (l *SystemLogger) log(level SystemLogLevel, category string, msg string, fields map[string]any) {
-	if l == nil {
-		return
-	}
 	if level < l.minLevel {
 		return
 	}

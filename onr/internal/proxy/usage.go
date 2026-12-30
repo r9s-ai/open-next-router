@@ -168,7 +168,8 @@ func shouldEstimateUsage(statusCode int) bool {
 	return statusCode == http.StatusOK
 }
 
-// logUsageFactsDebug requires a non-nil Client receiver.
+// logUsageFactsDebug requires a non-nil Client receiver. c.SystemLogger must not be nil;
+// it is always set during Client construction in onrserver.Run.
 func (c *Client) logUsageFactsDebug(
 	gc *gin.Context,
 	provider string,
