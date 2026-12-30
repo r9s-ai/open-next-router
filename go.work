@@ -5,5 +5,4 @@ toolchain go1.26.12
 use (
 	.
 	./onr-core
-	./onr-lsp
 )
