@@ -87,22 +87,29 @@ var costContextKeys = newContextKeySet(costContextFieldSpecs)
 var fixedAccessFieldKeys = newFixedAccessFieldSet(accessLogContextFieldSpecs, tokenFieldKeys)
 var allowedAccessLogVars = newAccessLogAllowedVarSet(accessLogContextFieldSpecs)
 
+// AccessLogContextFieldSpecs returns a defensive copy of all registered
+// access-log context field mappings (Gin context key → log key).
 func AccessLogContextFieldSpecs() []AccessLogContextFieldSpec {
 	out := make([]AccessLogContextFieldSpec, len(accessLogContextFieldSpecs))
 	copy(out, accessLogContextFieldSpecs)
 	return out
 }
 
+// StandardUsageContextKey looks up the Gin context key for a usage log key.
+// logKey should not have surrounding spaces.
 func StandardUsageContextKey(logKey string) (string, bool) {
 	ctxKey, ok := standardUsageContextKeys[logKey]
 	return ctxKey, ok
 }
 
+// CostContextKey looks up the Gin context key for a cost log key.
+// logKey should not have surrounding spaces.
 func CostContextKey(logKey string) (string, bool) {
 	ctxKey, ok := costContextKeys[logKey]
 	return ctxKey, ok
 }
 
+// newFieldSet creates an O(1) lookup set from a slice of field names.
 func newFieldSet(keys []string) map[string]struct{} {
 	out := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
@@ -111,6 +118,8 @@ func newFieldSet(keys []string) map[string]struct{} {
 	return out
 }
 
+// combineAccessLogContextFieldSpecs flattens multiple field-spec groups into a
+// single slice preserving order. groups may be empty.
 func combineAccessLogContextFieldSpecs(groups ...[]AccessLogContextFieldSpec) []AccessLogContextFieldSpec {
 	total := 0
 	for _, group := range groups {
@@ -123,6 +132,7 @@ func combineAccessLogContextFieldSpecs(groups ...[]AccessLogContextFieldSpec) []
 	return out
 }
 
+// newContextKeySet builds a logKey → ctxKey reverse index from specs.
 func newContextKeySet(specs []AccessLogContextFieldSpec) map[string]string {
 	out := make(map[string]string, len(specs))
 	for _, spec := range specs {
@@ -131,6 +141,8 @@ func newContextKeySet(specs []AccessLogContextFieldSpec) map[string]string {
 	return out
 }
 
+// newFixedAccessFieldSet builds a lookup set of "fixed" (non-trailing-token)
+// log keys derived from specs. trailing must be non-nil.
 func newFixedAccessFieldSet(specs []AccessLogContextFieldSpec, trailing map[string]struct{}) map[string]struct{} {
 	out := make(map[string]struct{}, len(specs))
 	for _, spec := range specs {
@@ -142,6 +154,9 @@ func newFixedAccessFieldSet(specs []AccessLogContextFieldSpec, trailing map[stri
 	return out
 }
 
+// newAccessLogAllowedVarSet builds the full set of variable names that may
+// appear in an access-log format string, combining fixed built-ins with the
+// log keys from specs.
 func newAccessLogAllowedVarSet(specs []AccessLogContextFieldSpec) map[string]struct{} {
 	out := map[string]struct{}{
 		"time_local": {},

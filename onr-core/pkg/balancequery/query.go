@@ -118,6 +118,9 @@ func Query(ctx context.Context, p Params) (Result, error) {
 	}, nil
 }
 
+// queryCustomBalance fetches a provider balance using the custom mode configured in cfg.
+// client and cfg must be non-nil; baseURL and cfg.Path must already be trimmed and non-empty.
+// meta must be non-nil; headers may be nil. debugOut may be nil.
 func queryCustomBalance(ctx context.Context, client httpclient.HTTPDoer, baseURL string, cfg *dslconfig.BalanceQueryConfig, headers http.Header, meta *dslmeta.Meta, debugOut io.Writer) (float64, *float64, error) {
 	method := strings.ToUpper(strings.TrimSpace(cfg.Method))
 	if method == "" {
@@ -134,6 +137,10 @@ func queryCustomBalance(ctx context.Context, client httpclient.HTTPDoer, baseURL
 	return dslconfig.ExtractBalance(cfg, body)
 }
 
+// queryOpenAIBalanceWithPaths fetches billing subscription and usage from an OpenAI-compatible API.
+// client must be non-nil; baseURL must already be trimmed and non-empty; apiKey must be non-empty.
+// subscriptionPath and usagePath are optional overrides (empty falls back to well-known defaults).
+// baseHeaders may be nil; meta must be non-nil; debugOut may be nil.
 func queryOpenAIBalanceWithPaths(ctx context.Context, client httpclient.HTTPDoer, baseURL, apiKey, subscriptionPath, usagePath string, baseHeaders http.Header, meta *dslmeta.Meta, debugOut io.Writer) (float64, *float64, error) {
 	subURL, err := dslquery.BuildRequestURL(baseURL, "/v1/dashboard/billing/subscription", dslconfig.EvalStringExpr(subscriptionPath, meta), "balance")
 	if err != nil {

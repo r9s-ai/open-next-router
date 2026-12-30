@@ -58,6 +58,9 @@ func (l *SystemLogger) SetNowFunc(now func() time.Time) {
 	l.now = now
 }
 
+// NewSystemLogger creates a system logger writing to os.Stderr.
+// level is one of "debug", "info", "warn", "error"; empty defaults to "info".
+// level is TrimSpace'd and lowercased internally; raw values are accepted.
 func NewSystemLogger(level string) (*SystemLogger, error) {
 	return NewSystemLoggerWithOptions(SystemLoggerOptions{
 		Writer: os.Stderr,
@@ -65,6 +68,10 @@ func NewSystemLogger(level string) (*SystemLogger, error) {
 	})
 }
 
+// NewSystemLoggerWithOptions creates a system logger with explicit options.
+// opts.Writer may be nil (falls back to os.Stderr).
+// opts.Level is TrimSpace'd; empty defaults to "info".
+// opts.Color may be nil (auto-detected from terminal capability and NO_COLOR env).
 func NewSystemLoggerWithOptions(opts SystemLoggerOptions) (*SystemLogger, error) {
 	minLevel, err := ParseSystemLogLevel(opts.Level)
 	if err != nil {
@@ -90,6 +97,8 @@ func NewSystemLoggerWithOptions(opts SystemLoggerOptions) (*SystemLogger, error)
 	}, nil
 }
 
+// ParseSystemLogLevel parses a level string into a SystemLogLevel constant.
+// level is TrimSpace'd and lowercased; empty string maps to Info.
 func ParseSystemLogLevel(level string) (SystemLogLevel, error) {
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "debug":
@@ -105,10 +114,14 @@ func ParseSystemLogLevel(level string) (SystemLogLevel, error) {
 	}
 }
 
+// shouldEnableSystemLogColor returns true when the writer is a TTY and the
+// NO_COLOR environment variable is unset/empty. noColor is the raw env value.
 func shouldEnableSystemLogColor(isTTY bool, noColor string) bool {
 	return isTTY && strings.TrimSpace(noColor) == ""
 }
 
+// isTerminalWriter reports whether w implements io.Writer with an Fd() method
+// and that file descriptor is a terminal.
 func isTerminalWriter(w io.Writer) bool {
 	type fdWriter interface {
 		Fd() uintptr
@@ -120,22 +133,34 @@ func isTerminalWriter(w io.Writer) bool {
 	return isatty.IsTerminal(fdw.Fd())
 }
 
+// Debug logs at debug level. l may be nil (no-op). category and msg are raw strings; fields may be nil.
+// l must not be nil.
 func (l *SystemLogger) Debug(category string, msg string, fields map[string]any) {
 	l.log(SystemLogLevelDebug, category, msg, fields)
 }
 
+// Info logs at info level. l may be nil (no-op). category and msg are raw strings; fields may be nil.
+// l must not be nil.
 func (l *SystemLogger) Info(category string, msg string, fields map[string]any) {
 	l.log(SystemLogLevelInfo, category, msg, fields)
 }
 
+// Warn logs at warn level. l may be nil (no-op). category and msg are raw strings; fields may be nil.
+// l must not be nil.
 func (l *SystemLogger) Warn(category string, msg string, fields map[string]any) {
 	l.log(SystemLogLevelWarn, category, msg, fields)
 }
 
+// Error logs at error level. l may be nil (no-op). category and msg are raw strings; fields may be nil.
+// l must not be nil.
 func (l *SystemLogger) Error(category string, msg string, fields map[string]any) {
 	l.log(SystemLogLevelError, category, msg, fields)
 }
 
+// log is the central emit method. l may be nil (no-op).
+// category is normalized to a known constant; unknown categories fall back to SystemCategoryServer.
+// msg and fields are raw; fields may be nil.
+// l must not be nil.
 func (l *SystemLogger) log(level SystemLogLevel, category string, msg string, fields map[string]any) {
 	if l == nil {
 		return
@@ -176,6 +201,8 @@ func (l *SystemLogger) log(level SystemLogLevel, category string, msg string, fi
 	_, _ = io.WriteString(l.writer, line+"\n")
 }
 
+// sanitizeSystemMessage trims msg and escapes embedded newlines/tabs so the
+// log line stays single-line. Returns "-" for blank input.
 func sanitizeSystemMessage(msg string) string {
 	s := strings.TrimSpace(msg)
 	if s == "" {
@@ -187,6 +214,9 @@ func sanitizeSystemMessage(msg string) string {
 	return s
 }
 
+// colorizedLevel returns the uppercase level string, optionally wrapped in
+// ANSI color codes when the logger's color flag is set.
+// l must not be nil.
 func (l *SystemLogger) colorizedLevel(level SystemLogLevel) string {
 	raw := systemLogLevelString(level)
 	if !l.color {
@@ -213,6 +243,8 @@ func (l *SystemLogger) colorizedLevel(level SystemLogLevel) string {
 	}
 }
 
+// systemLogLevelString returns the lowercase name for a log level constant,
+// defaulting to "info" for unknown values.
 func systemLogLevelString(level SystemLogLevel) string {
 	switch level {
 	case SystemLogLevelDebug:
@@ -228,6 +260,8 @@ func systemLogLevelString(level SystemLogLevel) string {
 	}
 }
 
+// formatKVLine serializes fields to a sorted "key=value" space-separated line.
+// fields may be nil or empty; keys with blank names or whitespace are skipped.
 func formatKVLine(fields map[string]any) string {
 	if len(fields) == 0 {
 		return ""
@@ -252,6 +286,8 @@ func formatKVLine(fields map[string]any) string {
 	return strings.Join(parts, " ")
 }
 
+// shouldSkipKVValue reports whether a KV field value should be omitted from
+// the log line (nil or blank string).
 func shouldSkipKVValue(v any) bool {
 	if v == nil {
 		return true
@@ -263,6 +299,8 @@ func shouldSkipKVValue(v any) bool {
 	return false
 }
 
+// formatKVValue formats a typed value for use in a KV log line.
+// String values that require quoting are wrapped with strconv.Quote.
 func formatKVValue(v any) string {
 	switch t := v.(type) {
 	case string:
@@ -301,6 +339,9 @@ func formatKVValue(v any) string {
 	}
 }
 
+// quoteIfNeeded returns raw quoted with strconv.Quote when it contains spaces,
+// equals, quotes, or control characters; otherwise returns raw as-is.
+// raw is TrimSpace'd before evaluation.
 func quoteIfNeeded(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {

@@ -39,6 +39,8 @@ func NewRegistry() *Registry {
 	}
 }
 
+// ListProviderNames returns a sorted list of all loaded provider names.
+// r must be non-nil.
 func (r *Registry) ListProviderNames() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -50,6 +52,9 @@ func (r *Registry) ListProviderNames() []string {
 	return names
 }
 
+// GetProvider looks up a provider by name.
+// r must be non-nil.
+// name is normalized (lowercase, TrimSpace) before lookup.
 func (r *Registry) GetProvider(name string) (ProviderFile, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -79,12 +84,16 @@ type modeFileIndex struct {
 
 const providerConfExt = ".conf"
 
+// normalizeProviderName is a package-private alias for NormalizeProviderName.
 func normalizeProviderName(s string) string {
 	return NormalizeProviderName(s)
 }
 
 var providerNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
+// validateProviderName returns an error when name does not match the allowed
+// provider-name pattern (lowercase start, [a-z0-9_-]*).
+// name must already be normalized (lowercase, TrimSpace'd).
 func validateProviderName(name string) error {
 	if !providerNamePattern.MatchString(name) {
 		return fmt.Errorf("invalid provider name %q, expected pattern %s", name, providerNamePattern.String())
@@ -92,6 +101,12 @@ func validateProviderName(name string) error {
 	return nil
 }
 
+// ReloadFromDir atomically replaces the registry contents with providers loaded
+// from all *.conf files in providersDir.
+// r must be non-nil.
+// providersDir must be a non-empty, existing directory path; it is TrimSpace'd internally.
+// Files that fail to parse or produce duplicate provider names are skipped
+// (reported in LoadResult.SkippedFiles/SkippedReasons) rather than failing the whole load.
 func (r *Registry) ReloadFromDir(providersDir string) (LoadResult, error) {
 	dir := strings.TrimSpace(providersDir)
 	if dir == "" {
@@ -130,6 +145,7 @@ func (r *Registry) ReloadFromDir(providersDir string) (LoadResult, error) {
 	return LoadResult{LoadedProviders: loaded, SkippedFiles: skipped, SkippedReasons: skippedReasons}, nil
 }
 
+// newModeFileIndex returns an empty modeFileIndex with all maps initialized.
 func newModeFileIndex() modeFileIndex {
 	return modeFileIndex{
 		usage:        map[string][]string{},
@@ -139,6 +155,8 @@ func newModeFileIndex() modeFileIndex {
 	}
 }
 
+// record adds the mode names declared in local under path.
+// idx must be non-nil.  path must be non-empty.
 func (idx *modeFileIndex) record(path string, local modeRegistryState) {
 	for name := range local.usage {
 		idx.usage[path] = append(idx.usage[path], name)
@@ -154,6 +172,11 @@ func (idx *modeFileIndex) record(path string, local modeRegistryState) {
 	}
 }
 
+// collectRegistryDirCandidates reads all *.conf files in dir and returns the
+// candidates, their merged modeState, and a modeFileIndex.
+// Files that fail to read, preprocess, or parse are added to skipped/skippedReasons.
+// dir must be an existing directory (entries come from os.ReadDir of dir).
+// skippedReasons must be non-nil.
 func collectRegistryDirCandidates(dir string, entries []os.DirEntry, modeState modeRegistryState, skipped []string, skippedReasons map[string]string) (modeRegistryState, []registryDirCandidate, modeFileIndex, []string, map[string]string) {
 	candidates := make([]registryDirCandidate, 0)
 	modeFiles := newModeFileIndex()
@@ -178,6 +201,9 @@ func collectRegistryDirCandidates(dir string, entries []os.DirEntry, modeState m
 	return modeState, candidates, modeFiles, skipped, skippedReasons
 }
 
+// loadRegistryDirCandidate reads and preprocesses one *.conf file from dir.
+// dir must be an existing directory path.  entry must be a non-directory DirEntry
+// with a .conf extension.
 func loadRegistryDirCandidate(dir string, entry os.DirEntry) (registryDirCandidate, modeRegistryState, error) {
 	path := filepath.Join(dir, entry.Name())
 	// #nosec G304 -- provider files are loaded from a configured directory; filenames come from ReadDir of that directory.
@@ -196,6 +222,11 @@ func loadRegistryDirCandidate(dir string, entry os.DirEntry) (registryDirCandida
 	return registryDirCandidate{entryName: entry.Name(), path: path, content: content}, localModes, nil
 }
 
+// resolveRegistryDirModeState resolves inherited mode references for all four
+// mode types (usage, finishReason, models, balance).
+// When a resolution error traces back to a specific file, that file is skipped and
+// its modes removed; resolution retries until a consistent state is reached.
+// skippedReasons must be non-nil.
 func resolveRegistryDirModeState(modeState modeRegistryState, candidates []registryDirCandidate, modeFiles modeFileIndex, skipped []string, skippedReasons map[string]string) (modeRegistryState, []registryDirCandidate, []string, map[string]string, error) {
 	state := modeState.clone()
 	var err error
@@ -218,6 +249,11 @@ func resolveRegistryDirModeState(modeState modeRegistryState, candidates []regis
 	return state, candidates, skipped, skippedReasons, nil
 }
 
+// resolveModeRegistryWithSkips iteratively calls resolve until it succeeds or no
+// further file can be isolated as the culprit.
+// skippedReasons must be non-nil.
+// resolve must return an error whose message embeds the guilty filename so that
+// usageModeFileFromError can recover it.
 func resolveModeRegistryWithSkips[T any, M ~map[string]T](candidates []registryDirCandidate, skipped []string, skippedReasons map[string]string, paths map[string]string, registry M, files map[string][]string, resolve func(map[string]string, M) (M, error)) (M, []registryDirCandidate, []string, map[string]string, error) {
 	for {
 		resolved, err := resolve(paths, registry)
@@ -245,6 +281,9 @@ func resolveModeRegistryWithSkips[T any, M ~map[string]T](candidates []registryD
 	}
 }
 
+// filterRegistryDirCandidates returns a copy of candidates with any entry whose
+// path equals skippedFile removed.
+// skippedFile must be a non-empty absolute path.
 func filterRegistryDirCandidates(candidates []registryDirCandidate, skippedFile string) []registryDirCandidate {
 	filtered := candidates[:0]
 	for _, candidate := range candidates {
@@ -256,6 +295,10 @@ func filterRegistryDirCandidates(candidates []registryDirCandidate, skippedFile 
 	return filtered
 }
 
+// loadProvidersFromRegistryDirCandidates validates and builds ProviderFile values
+// from each candidate, adding them to next.
+// next, loaded, skipped, and skippedReasons must all be non-nil.
+// Files that fail validation or produce duplicate names are skipped.
 func loadProvidersFromRegistryDirCandidates(next map[string]ProviderFile, loaded, skipped *[]string, skippedReasons map[string]string, candidates []registryDirCandidate, resolvedState modeRegistryState) {
 	for _, candidate := range candidates {
 		pf, hasProvider, err := validateAndBuildProviderFile(candidate.path, candidate.content, resolvedState.usage, resolvedState.finishReason, resolvedState.models, resolvedState.balance)
@@ -277,6 +320,10 @@ func loadProvidersFromRegistryDirCandidates(next map[string]ProviderFile, loaded
 	}
 }
 
+// ReloadFromPath loads providers from path, which may be a directory or a single
+// merged providers file.
+// r must be non-nil.
+// path is TrimSpace'd internally; it must be a non-empty, existing path.
 func (r *Registry) ReloadFromPath(path string) (LoadResult, error) {
 	p := strings.TrimSpace(path)
 	if p == "" {

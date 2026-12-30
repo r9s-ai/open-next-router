@@ -9,6 +9,9 @@ type ValidationIssue struct {
 	Err       error
 }
 
+// Error returns the underlying error message.
+// Safe to call on a nil *ValidationIssue; returns "" in that case.
+// e must not be nil.
 func (e *ValidationIssue) Error() string {
 	if e == nil || e.Err == nil {
 		return ""
@@ -16,6 +19,9 @@ func (e *ValidationIssue) Error() string {
 	return e.Err.Error()
 }
 
+// Unwrap returns the wrapped error for errors.As/errors.Is unwrapping.
+// Safe to call on a nil *ValidationIssue; returns nil in that case.
+// e must not be nil.
 func (e *ValidationIssue) Unwrap() error {
 	if e == nil {
 		return nil
@@ -23,6 +29,9 @@ func (e *ValidationIssue) Unwrap() error {
 	return e.Err
 }
 
+// validationIssue wraps err in a *ValidationIssue with the given scope and directive hints.
+// Returns nil when err is nil.
+// scope and directive are used by LSP tooling to position the diagnostic; they may be empty.
 func validationIssue(err error, scope, directive string) error {
 	if err == nil {
 		return nil

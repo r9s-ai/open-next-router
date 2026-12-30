@@ -19,6 +19,8 @@ const (
 
 type checkList []string
 
+// Set implements flag.Value by splitting value on commas, lowercasing and trimming each item,
+// and appending the non-empty results to c. c must be non-nil.
 func (c *checkList) Set(value string) error {
 	for _, item := range strings.Split(value, ",") {
 		name := strings.ToLower(strings.TrimSpace(item))
@@ -30,6 +32,9 @@ func (c *checkList) Set(value string) error {
 	return nil
 }
 
+// String implements flag.Value by returning the comma-joined list of check names.
+// Returns "" when c is nil or empty.
+// c must not be nil.
 func (c *checkList) String() string {
 	if c == nil || len(*c) == 0 {
 		return ""
@@ -37,6 +42,9 @@ func (c *checkList) String() string {
 	return strings.Join(*c, ",")
 }
 
+// runExtraChecks runs the named extra checks (from checks) against the provider DSL at sourcePath.
+// Returns nil immediately when checks is empty after normalization.
+// sourcePath must point to a readable file or directory.
 func runExtraChecks(sourcePath string, checks checkList) error {
 	names, err := normalizeCheckNames(checks)
 	if err != nil {
@@ -64,6 +72,9 @@ func runExtraChecks(sourcePath string, checks checkList) error {
 	return fmt.Errorf("%s", formatCheckFailures(failures))
 }
 
+// normalizeCheckNames deduplicates and expands the check names in checks:
+// "all" expands to all known individual checks; unknown names return an error.
+// Returns nil, nil when checks is empty.
 func normalizeCheckNames(checks checkList) ([]string, error) {
 	seen := map[string]struct{}{}
 	var out []string
@@ -86,6 +97,8 @@ func normalizeCheckNames(checks checkList) ([]string, error) {
 	return out, nil
 }
 
+// loadProviderFiles loads all provider files from sourcePath (a file or directory)
+// and returns them in registry list order. sourcePath must exist and be readable.
 func loadProviderFiles(sourcePath string) ([]dslconfig.ProviderFile, error) {
 	info, err := os.Stat(sourcePath)
 	if err != nil {
@@ -113,6 +126,9 @@ func loadProviderFiles(sourcePath string) ([]dslconfig.ProviderFile, error) {
 	return providers, nil
 }
 
+// checkRequiredUsageConfig returns a list of human-readable failure messages for every
+// chat.completions routing match that lacks a corresponding usage_extract configuration.
+// providers may be nil or empty (returns nil).
 func checkRequiredUsageConfig(providers []dslconfig.ProviderFile) []string {
 	var failures []string
 	for _, provider := range providers {
@@ -145,16 +161,23 @@ func checkRequiredUsageConfig(providers []dslconfig.ProviderFile) []string {
 	return failures
 }
 
+// looksLikeChatCompletionsPath reports whether expr (a DSL set_path expression)
+// looks like a chat/completions upstream path. expr is lowercased and TrimSpace'd internally.
 func looksLikeChatCompletionsPath(expr string) bool {
 	v := strings.ToLower(strings.TrimSpace(expr))
 	return strings.Contains(v, "chat/completions")
 }
 
+// hasUsageExtractFor reports whether provider has a usage_extract configuration
+// for the chat.completions API with the given stream flag.
 func hasUsageExtractFor(provider dslconfig.ProviderFile, stream bool) bool {
 	_, ok := provider.Usage.Select(&dslmeta.Meta{API: "chat.completions", IsStream: stream})
 	return ok
 }
 
+// requiredUsageFailure returns a human-readable failure message for a provider routing match
+// that is missing a usage_extract configuration. stream is the string representation of the
+// stream flag value ("true", "false", or "any") that is missing the configuration.
 func requiredUsageFailure(provider dslconfig.ProviderFile, match dslconfig.RoutingMatch, stream string) string {
 	return fmt.Sprintf(
 		"required-usage\nprovider: %s\nfile: %s\nmatch: api=%q stream=%v\nupstream: %s\nfix: add metrics { usage_extract ... } for this match",
@@ -166,6 +189,8 @@ func requiredUsageFailure(provider dslconfig.ProviderFile, match dslconfig.Routi
 	)
 }
 
+// displayProviderPath returns a relative path for display when path is under the working
+// directory; otherwise returns the original path unchanged.
 func displayProviderPath(path string) string {
 	if rel, err := filepath.Rel(".", path); err == nil && !strings.HasPrefix(rel, "..") {
 		return rel
@@ -173,6 +198,8 @@ func displayProviderPath(path string) string {
 	return path
 }
 
+// displayStringExpr strips surrounding quotes from a DSL string expression for display.
+// If expr is a valid Go-quoted string, it is unquoted; otherwise the trimmed raw value is returned.
 func displayStringExpr(expr string) string {
 	raw := strings.TrimSpace(expr)
 	if v, err := strconv.Unquote(raw); err == nil {
@@ -181,6 +208,9 @@ func displayStringExpr(expr string) string {
 	return raw
 }
 
+// formatCheckFailures formats failures as a bulleted list with proper indentation.
+// Each failure string may contain embedded newlines; they are indented under their bullet.
+// failures must be non-nil and non-empty.
 func formatCheckFailures(failures []string) string {
 	lines := make([]string, 0, len(failures))
 	for _, failure := range failures {

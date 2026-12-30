@@ -45,6 +45,10 @@ func TransformOpenAIChatCompletionsSSEToGeminiSSE(r io.Reader, w io.Writer) erro
 
 type ssePayloadMapper func(payload []byte) ([][]byte, error)
 
+// transformOpenAIChatSSE reads OpenAI chat SSE frames from r, applies mapper to
+// each data payload, and writes the resulting frames to w.
+// r and w must be non-nil. mapper must be non-nil and may return multiple output
+// payloads per input payload; empty payloads are silently dropped.
 func transformOpenAIChatSSE(r io.Reader, mapper ssePayloadMapper, w io.Writer) error {
 	br := bufio.NewReader(r)
 	var dataLines [][]byte
@@ -115,6 +119,8 @@ func transformOpenAIChatSSE(r io.Reader, mapper ssePayloadMapper, w io.Writer) e
 	}
 }
 
+// bytesToObject parses payload as a JSON object.
+// Returns nil if payload is empty, not valid JSON, or not a JSON object.
 func bytesToObject(payload []byte) map[string]any {
 	var obj map[string]any
 	if err := json.Unmarshal(payload, &obj); err != nil {

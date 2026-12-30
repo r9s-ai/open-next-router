@@ -16,12 +16,17 @@ import (
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/trafficdump"
 )
 
+// countingWriter wraps an io.Writer, counting total bytes written and recording
+// the timestamp of the first successful write (used for TTFT computation).
+// w must be non-nil.
 type countingWriter struct {
 	n            int64
 	w            io.Writer
 	firstWriteAt time.Time
 }
 
+// Write delegates to w.w, accumulates the written byte count in w.n, and records
+// w.firstWriteAt on the first non-empty write. w.w must be non-nil.
 func (w *countingWriter) Write(p []byte) (int, error) {
 	if w.firstWriteAt.IsZero() && len(p) > 0 {
 		w.firstWriteAt = time.Now()
@@ -31,6 +36,11 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// streamToDownstream copies the upstream response body to gc's writer, optionally tapping it
+// for usage metrics and traffic dumps. It selects between sse_parse strategy-transform and
+// passthrough copy based on the response directive.
+// gc, meta, resp, usageTail, and dump must be non-nil. metricsTap may be nil.
+// Returns (bytesCopied, firstWriteTime, error).
 func streamToDownstream(
 	gc *gin.Context,
 	meta *dslmeta.Meta,
@@ -187,6 +197,10 @@ func streamStrategyTransform(
 	return err
 }
 
+// buildPassthroughSource returns an io.Reader for the upstream response body in passthrough mode.
+// When needSSEOps is false the raw resp.Body is returned directly (zero allocation).
+// When needSSEOps is true the body is decoded (gzip) if needed.
+// gc must be non-nil (for status setting). resp must be non-nil with a readable Body.
 func buildPassthroughSource(gc *gin.Context, resp *http.Response, needSSEOps bool) (io.Reader, error) {
 	gc.Status(resp.StatusCode)
 	if !needSSEOps {
@@ -204,6 +218,11 @@ func buildPassthroughSource(gc *gin.Context, resp *http.Response, needSSEOps boo
 	return src, nil
 }
 
+// decodeUpstreamIfNeeded wraps resp.Body in a gzip.Reader when Content-Encoding is "gzip".
+// When forceDecode is true, any other non-identity encoding returns an error.
+// When forceDecode is false, non-gzip encodings also return an error (passthrough without decode is not supported
+// when SSE ops need the decoded body).
+// resp must be non-nil with a readable Body. Returns (reader, closeFn, error); closeFn may be nil.
 func decodeUpstreamIfNeeded(resp *http.Response, forceDecode bool) (io.Reader, func() error, error) {
 	ce := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
 	if ce == contentEncodingGzip {
@@ -223,6 +242,9 @@ func decodeUpstreamIfNeeded(resp *http.Response, forceDecode bool) (io.Reader, f
 	return resp.Body, nil, nil
 }
 
+// readCloserReader is an io.Reader that calls closeFn on EOF.
+// Used to close a gzip.Reader when the upstream body is exhausted in passthrough mode.
+// closeFn may be nil (no-op on EOF).
 type readCloserReader struct {
 	io.Reader
 	closeFn func() error

@@ -227,6 +227,7 @@ var directiveMetadata = []DirectiveMetadata{
 }
 
 // DirectiveHover returns hover markdown for a directive name.
+// name is TrimSpace'd internally; returns "", false when empty or no hover text found.
 func DirectiveHover(name string) (string, bool) {
 	key := strings.TrimSpace(name)
 	if key == "" {
@@ -243,6 +244,7 @@ func DirectiveHover(name string) (string, bool) {
 
 // DirectiveHoverInBlock returns hover markdown for a directive in one block.
 // It first tries exact block match, then falls back to global name-only match.
+// name and block are TrimSpace'd and lowercased internally; returns "", false when name is empty.
 func DirectiveHoverInBlock(name, block string) (string, bool) {
 	key := strings.TrimSpace(name)
 	if key == "" {
@@ -262,6 +264,7 @@ func DirectiveHoverInBlock(name, block string) (string, bool) {
 }
 
 // DirectivesByBlock returns directive names allowed in one block.
+// block is normalized internally; returns nil when block is empty after normalization.
 func DirectivesByBlock(block string) []string {
 	b := normalizeMetaBlock(block)
 	if b == "" {
@@ -282,7 +285,8 @@ func DirectivesByBlock(block string) []string {
 	return out
 }
 
-// ModesByDirective returns allowed mode values for one directive.
+// ModesByDirective returns allowed mode values for one directive across all blocks.
+// name is TrimSpace'd internally; returns nil when empty.
 func ModesByDirective(name string) []string {
 	key := strings.TrimSpace(name)
 	if key == "" {
@@ -311,6 +315,7 @@ func ModesByDirective(name string) []string {
 
 // ModesByDirectiveInBlock returns allowed mode values for one directive in a
 // specific parent block.
+// name and block are TrimSpace'd internally; returns nil when name is empty.
 func ModesByDirectiveInBlock(name, block string) []string {
 	key := strings.TrimSpace(name)
 	if key == "" {
@@ -515,6 +520,7 @@ func IsBlockDirective(name string) bool {
 	return false
 }
 
+// normalizeMetaBlock lowercases and TrimSpace's s, normalizing "_top" to "top".
 func normalizeMetaBlock(s string) string {
 	v := strings.TrimSpace(strings.ToLower(s))
 	switch v {
@@ -527,6 +533,8 @@ func normalizeMetaBlock(s string) string {
 
 // DirectiveArgEnumValuesInBlock returns enum values for one directive argument in one block.
 // It first tries exact block match, then falls back to name-only lookup.
+// name and block are TrimSpace'd internally; returns nil when name is empty.
+// argIndex must be >= 0; returns nil for negative values.
 func DirectiveArgEnumValuesInBlock(name, block string, argIndex int) []string {
 	if argIndex < 0 {
 		return nil
@@ -542,6 +550,10 @@ func DirectiveArgEnumValuesInBlock(name, block string, argIndex int) []string {
 	return directiveArgEnumValues(key, b, argIndex, false)
 }
 
+// directiveArgEnumValues is the shared implementation for DirectiveArgEnumValuesInBlock.
+// name and block must already be normalized (TrimSpace'd; block lowercased).
+// argIndex must be >= 0.
+// matchBlock controls whether block must match exactly.
 func directiveArgEnumValues(name, block string, argIndex int, matchBlock bool) []string {
 	seen := map[string]struct{}{}
 	out := make([]string, 0, 8)
@@ -574,6 +586,10 @@ func directiveArgEnumValues(name, block string, argIndex int, matchBlock bool) [
 	return out
 }
 
+// directiveModeRegistryBlock is the shared implementation for
+// DirectiveModeRegistryBlock and DirectiveModeRegistryBlockInBlock.
+// name and block must already be normalized.
+// matchBlock controls whether block must match exactly.
 func directiveModeRegistryBlock(name, block string, matchBlock bool) string {
 	for _, d := range directiveMetadata {
 		if d.Name != name {

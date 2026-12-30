@@ -10,6 +10,9 @@ import (
 	"sync"
 )
 
+// subjectStateStore persists the blocked/unblocked status of subjects and
+// the set of processed webhook IDs to avoid duplicate application.
+// All methods are safe for concurrent use.
 type subjectStateStore struct {
 	mu         sync.Mutex
 	path       string
@@ -22,6 +25,9 @@ type persistedSubjectState struct {
 	WebhookIDs []string        `json:"webhook_ids"`
 }
 
+// openSubjectState opens (or creates) the balance-state.json file inside dir,
+// loading any previously persisted blocked subjects and webhook IDs.
+// dir is TrimSpace'd; returns an error when empty or when the file is unreadable/malformed.
 func openSubjectState(dir string) (*subjectStateStore, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("meterry subject state directory is empty")
@@ -53,6 +59,9 @@ func openSubjectState(dir string) (*subjectStateStore, error) {
 	return s, nil
 }
 
+// isBlocked reports whether the subject identified by subjectType and subjectID is currently blocked.
+// s may be nil (returns false). subjectType and subjectID are used verbatim (not TrimSpace'd here).
+// s must not be nil.
 func (s *subjectStateStore) isBlocked(subjectType, subjectID string) bool {
 	if s == nil {
 		return false
@@ -62,6 +71,12 @@ func (s *subjectStateStore) isBlocked(subjectType, subjectID string) bool {
 	return s.blocked[subjectKey(subjectType, subjectID)]
 }
 
+// applyWebhook applies a webhook event to the in-memory state and persists it.
+// eventID deduplicates repeated deliveries; empty eventIDs are not deduplicated.
+// eventType controls the transition: "wallet.insufficient_balance" or "usage_limit.exhausted" blocks;
+// "wallet.balance_changed" unblocks. Unknown event types are silently ignored.
+// All string parameters are used verbatim. s may be nil (no-op).
+// s must not be nil.
 func (s *subjectStateStore) applyWebhook(eventID, eventType, subjectType, subjectID string) error {
 	if s == nil {
 		return nil
@@ -88,6 +103,9 @@ func (s *subjectStateStore) applyWebhook(eventID, eventType, subjectType, subjec
 	return s.persistLocked()
 }
 
+// persistLocked writes the current state atomically to the JSON file.
+// Must be called with s.mu held.
+// s must not be nil.
 func (s *subjectStateStore) persistLocked() error {
 	ids := make([]string, 0, len(s.webhookIDs))
 	for id := range s.webhookIDs {
@@ -119,6 +137,9 @@ func (s *subjectStateStore) persistLocked() error {
 	return os.Rename(tmpPath, s.path)
 }
 
+// subjectKey returns a "type/id" composite key used as map key.
+// subjectType and subjectID are TrimSpace'd internally; raw values are accepted.
+// Returns "" when either component is empty after trimming.
 func subjectKey(subjectType, subjectID string) string {
 	subjectType = strings.TrimSpace(subjectType)
 	subjectID = strings.TrimSpace(subjectID)

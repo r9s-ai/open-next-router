@@ -46,6 +46,12 @@ type RoutePathContext struct {
 	TaskUpstreamID      string
 }
 
+// BuildAuthHeaders constructs upstream auth headers from in.
+// in.Auth.Type is compared case-insensitively after TrimSpace; supported values are
+// "" (no auth), "bearer", "header_key", "oauth_bearer".
+// in.Key is TrimSpace'd before use; it must be non-empty for bearer/header_key/oauth_bearer modes.
+// in.Auth.Header is TrimSpace'd; it defaults to "Authorization" for bearer and oauth_bearer when empty.
+// in.HTTPClient may be nil only when in.Auth.Type is not "oauth_bearer".
 func BuildAuthHeaders(ctx context.Context, in AuthHeaderInput) (http.Header, error) {
 	hdr := make(http.Header)
 	authType := strings.ToLower(strings.TrimSpace(in.Auth.Type))
@@ -83,6 +89,11 @@ func BuildAuthHeaders(ctx context.Context, in AuthHeaderInput) (http.Header, err
 	return hdr, nil
 }
 
+// RenderRoutePath returns the upstream route path after template/placeholder expansion.
+// defaultPath is used verbatim when overridePath is empty after TrimSpace.
+// overridePath may contain DSL string expressions (template/concat/$variables) or
+// literal placeholders like {model}; it is not required to be pre-trimmed.
+// ctx fields are TrimSpace'd internally.
 func RenderRoutePath(defaultPath, overridePath string, ctx RoutePathContext) string {
 	path := strings.TrimSpace(overridePath)
 	if path == "" {
@@ -101,6 +112,10 @@ func RenderRoutePath(defaultPath, overridePath string, ctx RoutePathContext) str
 	return path
 }
 
+// GoogleServiceAccountProjectID parses a Google service-account credential JSON
+// and returns its project_id (TrimSpace'd).
+// jsonContent must be the raw JSON text; it is not required to be pre-trimmed.
+// Returns an error if jsonContent is empty, malformed, or missing project_id.
 func GoogleServiceAccountProjectID(jsonContent string) (string, error) {
 	info, err := oauthclient.ParseServiceAccountCredentialInfo(jsonContent)
 	if err != nil {
@@ -109,6 +124,11 @@ func GoogleServiceAccountProjectID(jsonContent string) (string, error) {
 	return strings.TrimSpace(info.ProjectID), nil
 }
 
+// acquireOAuthBearerToken fetches an OAuth access token for the configured mode.
+// Only "google_service_account_file" is currently supported; other modes return an error.
+// in.Auth.Scope must be non-empty for google_service_account_file.
+// in.Key must be the raw service-account credential JSON (non-empty).
+// in.HTTPClient may be nil (the oauth client creates its own transport).
 func acquireOAuthBearerToken(ctx context.Context, in AuthHeaderInput) (string, error) {
 	mode := strings.ToLower(strings.TrimSpace(in.Auth.Mode))
 	switch mode {
@@ -144,10 +164,15 @@ func acquireOAuthBearerToken(ctx context.Context, in AuthHeaderInput) (string, e
 	}
 }
 
+// isGoogleServiceAccountMode reports whether mode equals "google_service_account_file"
+// (case-insensitive; mode is TrimSpace'd internally).
 func isGoogleServiceAccountMode(mode string) bool {
 	return strings.EqualFold(strings.TrimSpace(mode), "google_service_account_file")
 }
 
+// looksLikeStringExpr reports whether path is a DSL string expression
+// (template/concat prefix, $-variable, or quoted literal).
+// path is TrimSpace'd internally.
 func looksLikeStringExpr(path string) bool {
 	raw := strings.TrimSpace(path)
 	return strings.HasPrefix(raw, "template(") ||
@@ -156,6 +181,9 @@ func looksLikeStringExpr(path string) bool {
 		(len(raw) >= 2 && ((raw[0] == '"' && raw[len(raw)-1] == '"') || (raw[0] == '\'' && raw[len(raw)-1] == '\'')))
 }
 
+// routePathMeta builds a minimal *dslmeta.Meta for DSL expression evaluation
+// from a RoutePathContext. All ctx string fields are TrimSpace'd.
+// ModelMapped falls back to Model when empty after trimming.
 func routePathMeta(ctx RoutePathContext) *dslmeta.Meta {
 	mapped := strings.TrimSpace(ctx.ModelMapped)
 	if mapped == "" {
@@ -173,6 +201,9 @@ func routePathMeta(ctx RoutePathContext) *dslmeta.Meta {
 	}
 }
 
+// replaceRoutePlaceholders replaces well-known {placeholder} tokens in path
+// with values from ctx. All ctx string fields are TrimSpace'd.
+// ModelMapped falls back to Model when empty after trimming.
 func replaceRoutePlaceholders(path string, ctx RoutePathContext) string {
 	model := strings.TrimSpace(ctx.ModelMapped)
 	if model == "" {

@@ -124,6 +124,9 @@ func Query(ctx context.Context, p Params) (*Result, error) {
 	}, nil
 }
 
+// getModelsResponseBody fetches the raw response body for a models list request.
+// client must be non-nil; method and reqURL must be non-empty and already trimmed.
+// headers may be nil; meta must be non-nil when transport is "aws_sdk". debugOut may be nil.
 func getModelsResponseBody(ctx context.Context, client httpclient.HTTPDoer, method, reqURL string, headers http.Header, debugOut io.Writer, meta *dslmeta.Meta, transport string) ([]byte, error) {
 	if strings.TrimSpace(transport) != "aws_sdk" {
 		return dslquery.GetResponseBody(ctx, client, method, reqURL, headers, debugOut)
@@ -154,6 +157,10 @@ func getModelsResponseBody(ctx context.Context, client httpclient.HTTPDoer, meth
 	return body, nil
 }
 
+// bedrockModelsBaseURL resolves the Bedrock control-plane base URL for the models list endpoint.
+// provider is normalized (lowercased, trimmed) before comparison; raw value is accepted.
+// meta must be non-nil and meta.AWSRegion must be non-empty when override is empty.
+// override is trimmed internally; empty override means the region is derived from meta.
 func bedrockModelsBaseURL(provider string, meta *dslmeta.Meta, override string, modelsPath string) (string, error) {
 	endpoint := bedrockModelsEndpoint(provider, modelsPath)
 	if baseURL := bedrockModelsBaseURLFromOverride(override, endpoint); baseURL != "" {
@@ -169,6 +176,8 @@ func bedrockModelsBaseURL(provider string, meta *dslmeta.Meta, override string, 
 	return "https://bedrock." + region + ".amazonaws.com", nil
 }
 
+// bedrockModelsEndpoint returns "mantle" for the aws-bedrock-mantle provider, "control" otherwise.
+// provider is compared case-insensitively after trimming; raw (untrimmed) value is accepted.
 func bedrockModelsEndpoint(provider string, modelsPath string) string {
 	if strings.EqualFold(strings.TrimSpace(provider), "aws-bedrock-mantle") {
 		return "mantle"
@@ -177,6 +186,9 @@ func bedrockModelsEndpoint(provider string, modelsPath string) string {
 	return "control"
 }
 
+// bedrockModelsBaseURLFromOverride rewrites a Bedrock runtime base URL override
+// to point at the correct Bedrock control-plane endpoint.
+// raw is trimmed internally; empty raw returns "". endpoint must be "mantle" or "control".
 func bedrockModelsBaseURLFromOverride(raw string, endpoint string) string {
 	baseURL := strings.TrimSpace(raw)
 	if baseURL == "" {
@@ -195,6 +207,9 @@ func bedrockModelsBaseURLFromOverride(raw string, endpoint string) string {
 	return baseURL
 }
 
+// signBedrockModelsRequest signs req with AWS SigV4 credentials from meta.
+// req must be non-nil; meta must be non-nil with non-empty AWSRegion, AWSAccessKeyID,
+// and AWSSecretAccessKey (all trimmed internally). AWSSessionToken may be empty.
 func signBedrockModelsRequest(ctx context.Context, req *http.Request, meta *dslmeta.Meta) error {
 	region := strings.ToLower(strings.TrimSpace(meta.AWSRegion))
 	if region == "" {

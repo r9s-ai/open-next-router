@@ -78,6 +78,7 @@ func (p *ProviderRouting) Apply(meta *dslmeta.Meta) error {
 }
 
 // HasMatchAPI requires a valid ProviderRouting receiver.
+// p must not be nil.
 func (p *ProviderRouting) HasMatchAPI(api string) bool {
 	for _, m := range p.Matches {
 		if m.API != "" && m.API != api {
@@ -100,6 +101,7 @@ func (p *ProviderRouting) HasMatch(meta *dslmeta.Meta) bool {
 }
 
 // ReferencesVariable reports whether routing expressions contain a DSL variable such as "channel.location".
+// p must not be nil.
 func (p *ProviderRouting) ReferencesVariable(variable string) bool {
 	if referencesVariable(p.BaseURLExpr, variable) {
 		return true
@@ -139,20 +141,33 @@ func referencesVariable(expr string, variable string) bool {
 	return strings.Contains(expr, variable) || strings.Contains(expr, "$"+variable)
 }
 
+// evalStringExpr is the package-private wrapper for EvalStringExpr.
+// expr may be raw (not pre-trimmed). meta may be nil.
 func evalStringExpr(expr string, meta *dslmeta.Meta) string {
 	return EvalStringExpr(expr, meta)
 }
 
 // EvalStringExpr evaluates a DSL string expression against request/channel metadata.
+// expr is TrimSpace'd internally; it may be a quoted literal, a $-variable,
+// a concat(...) or template(...) expression, or an if_present(...) expression.
+// meta may be nil; $-variables resolve to empty strings in that case.
+// Returns "" when expr is empty after trimming.
 func EvalStringExpr(expr string, meta *dslmeta.Meta) string {
 	v, _ := evalStringExprValue(expr, meta, false)
 	return v
 }
 
+// evalRoutingStringExpr evaluates a DSL string expression like EvalStringExpr but
+// returns an error when any $-variable resolves to an empty string.
+// expr may be raw (not pre-trimmed). meta may be nil.
 func evalRoutingStringExpr(expr string, meta *dslmeta.Meta) (string, error) {
 	return evalStringExprValue(expr, meta, true)
 }
 
+// evalStringExprValue is the shared implementation for EvalStringExpr and
+// evalRoutingStringExpr.
+// expr is TrimSpace'd internally. meta may be nil.
+// requireNonEmptyVariables causes an error when any $-variable is empty.
 func evalStringExprValue(expr string, meta *dslmeta.Meta, requireNonEmptyVariables bool) (string, error) {
 	raw := strings.TrimSpace(expr)
 	if raw == "" {
@@ -195,6 +210,11 @@ func evalStringExprValue(expr string, meta *dslmeta.Meta, requireNonEmptyVariabl
 	return raw, nil
 }
 
+// evalTemplateString expands ${variable} placeholders in tmpl using meta.
+// tmpl is a raw template string (already unquoted).
+// meta may be nil; variables resolve to empty strings.
+// Escaped placeholders (\${...}) are emitted as literal "${".
+// requireNonEmptyVariables causes an error when any resolved variable is empty.
 func evalTemplateString(tmpl string, meta *dslmeta.Meta, requireNonEmptyVariables bool) (string, error) {
 	var b strings.Builder
 	for i := 0; i < len(tmpl); {
@@ -228,6 +248,10 @@ func evalTemplateString(tmpl string, meta *dslmeta.Meta, requireNonEmptyVariable
 	return b.String(), nil
 }
 
+// evalBuiltinStringVariable resolves a known DSL $-variable from meta.
+// expr must be a recognized builtin variable (see isBuiltinStringVariable).
+// meta may be nil; "" is returned in that case.
+// Returns "" for unrecognized variables.
 func evalBuiltinStringVariable(expr string, meta *dslmeta.Meta) string {
 	if meta == nil {
 		return ""
@@ -259,6 +283,9 @@ func evalBuiltinStringVariable(expr string, meta *dslmeta.Meta) string {
 	}
 }
 
+// normalizeTemplateVariable normalizes a template variable name (strips leading
+// "$" if absent, checks it is a known builtin).
+// name is TrimSpace'd internally.
 func normalizeTemplateVariable(name string) (string, bool) {
 	n := strings.TrimSpace(name)
 	if n == "" {
@@ -273,6 +300,8 @@ func normalizeTemplateVariable(name string) (string, bool) {
 	return "", false
 }
 
+// isBuiltinStringVariable reports whether expr (TrimSpace'd) is a known
+// DSL $-variable that resolves to a string value from *dslmeta.Meta.
 func isBuiltinStringVariable(expr string) bool {
 	switch strings.TrimSpace(expr) {
 	case exprChannelBaseURL, exprChannelKey, exprChannelLocation, exprCredentialProjID, exprOAuthAccessToken, exprRequestModel, exprRequestMapped, exprTaskID, exprTaskUpstreamID:
@@ -282,6 +311,8 @@ func isBuiltinStringVariable(expr string) bool {
 	}
 }
 
+// isBuiltinJSONNumberVariable reports whether expr (TrimSpace'd) is a known
+// DSL $-variable that resolves to a numeric value (model channel max-price fields).
 func isBuiltinJSONNumberVariable(expr string) bool {
 	switch strings.TrimSpace(expr) {
 	case exprModelChannelMaxPricePrompt, exprModelChannelMaxPriceCompletion, exprModelChannelMaxPriceRequest, exprModelChannelMaxPriceImage:
@@ -291,6 +322,8 @@ func isBuiltinJSONNumberVariable(expr string) bool {
 	}
 }
 
+// isQuotedStringExpr reports whether expr (TrimSpace'd) is surrounded by
+// matching double- or single-quote characters with at least two characters total.
 func isQuotedStringExpr(expr string) bool {
 	raw := strings.TrimSpace(expr)
 	if len(raw) < 2 {
@@ -299,6 +332,9 @@ func isQuotedStringExpr(expr string) bool {
 	return (raw[0] == '"' && raw[len(raw)-1] == '"') || (raw[0] == '\'' && raw[len(raw)-1] == '\'')
 }
 
+// splitTopLevelArgs splits s on top-level commas (not inside parentheses or
+// quoted strings). Each part is TrimSpace'd; empty parts are dropped.
+// Used to parse concat(...) and template(...) argument lists.
 func splitTopLevelArgs(s string) []string {
 	var parts []string
 	var b strings.Builder

@@ -18,11 +18,18 @@ func LoadOrInitKeysDoc(path string) (*yaml.Node, error) { return loadOrInitKeysD
 
 // LoadOrInitModelsDoc returns a non-nil YAML document on success.
 func LoadOrInitModelsDoc(path string) (*yaml.Node, error) { return loadOrInitModelsDoc(path) }
-func EncodeYAML(doc *yaml.Node) ([]byte, error)           { return encodeYAML(doc) }
+// EncodeYAML serialises doc to YAML bytes using 2-space indentation. doc must be non-nil.
+func EncodeYAML(doc *yaml.Node) ([]byte, error) { return encodeYAML(doc) }
+// WriteAtomic writes data to path atomically via a .tmp file rename.
+// When backup is true a timestamped backup copy is created if path already exists.
+// path is TrimSpace'd; returns an error when empty.
 func WriteAtomic(path string, data []byte, backup bool) error {
 	return writeAtomic(path, data, backup)
 }
 
+// ResolveDataPaths resolves the keys and models file paths from the explicit overrides or
+// the config (cfg may be nil). keysPath and modelsPath are TrimSpace'd; when empty each
+// falls back to the cfg value or "./keys.yaml" / "./models.yaml" respectively.
 func ResolveDataPaths(cfg *config.Config, keysPath, modelsPath string) (string, string) {
 	kp := strings.TrimSpace(keysPath)
 	mp := strings.TrimSpace(modelsPath)
@@ -42,6 +49,9 @@ func ResolveDataPaths(cfg *config.Config, keysPath, modelsPath string) (string, 
 	}
 	return kp, mp
 }
+// ResolveMasterKey returns the master API key from cfg.Auth.APIKey when non-empty,
+// otherwise falls back to the ONR_API_KEY environment variable. cfg may be nil.
+// The returned value is TrimSpace'd.
 func ResolveMasterKey(cfg *config.Config) string {
 	if cfg != nil && strings.TrimSpace(cfg.Auth.APIKey) != "" {
 		return strings.TrimSpace(cfg.Auth.APIKey)
@@ -52,6 +62,9 @@ func ResolveMasterKey(cfg *config.Config) string {
 func ValidateKeysDoc(doc *yaml.Node) error   { return validateKeysDoc(doc) }
 func ValidateModelsDoc(doc *yaml.Node) error { return validateModelsDoc(doc) }
 
+// EncryptKeysDocValues encrypts all plain-text "value" fields in the providers and
+// access_keys sections of doc using keystore.Encrypt. Already-encrypted values (prefix "ENC[")
+// are skipped. Returns the count of newly encrypted fields. doc must be non-nil.
 func EncryptKeysDocValues(doc *yaml.Node) (int, error) {
 	changed := 0
 	pm, err := providersMap(doc)
@@ -90,6 +103,9 @@ func EncryptKeysDocValues(doc *yaml.Node) (int, error) {
 	return changed, nil
 }
 
+// encryptValueFieldIfNeeded encrypts the "value" scalar field of item when it is a non-empty
+// plain-text value (not already prefixed with "ENC["). Returns (1, nil) when encrypted,
+// (0, nil) when skipped. item may be nil (returns 0, nil).
 func encryptValueFieldIfNeeded(item *yaml.Node) (int, error) {
 	if item == nil || item.Kind != yaml.MappingNode {
 		return 0, nil

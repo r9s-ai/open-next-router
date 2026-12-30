@@ -37,6 +37,7 @@ type TokenParseOptions struct {
 	AllowBYOKWithoutK bool
 }
 
+// IsTokenKey reports whether raw (not pre-trimmed) looks like an onr:v1 token key.
 func IsTokenKey(raw string) bool {
 	return strings.HasPrefix(strings.TrimSpace(raw), "onr:v1?")
 }
@@ -55,6 +56,8 @@ func ParseTokenKeyV1(raw string) (*TokenClaims, string, error) {
 	return ParseTokenKeyV1WithOptions(raw, TokenParseOptions{})
 }
 
+// ParseTokenKeyV1WithOptions parses an onr:v1 token key with caller-supplied options.
+// raw is TrimSpace'd internally; raw values are accepted.
 func ParseTokenKeyV1WithOptions(raw string, opts TokenParseOptions) (*TokenClaims, string, error) {
 	s := strings.TrimSpace(raw)
 	if !strings.HasPrefix(s, "onr:v1?") {

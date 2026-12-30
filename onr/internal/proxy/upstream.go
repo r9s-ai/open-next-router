@@ -106,6 +106,10 @@ func recordUpstreamRequestID(gc *gin.Context, pf dslconfig.ProviderFile, resp *h
 	}
 }
 
+// isEffectiveStream reports whether the response should be processed as a stream.
+// Returns true when the client requested streaming, or when the upstream Content-Type
+// is text/event-stream and the response directive does not override to SSE collect mode.
+// resp must be non-nil. respDir may be nil.
 func isEffectiveStream(clientStream bool, resp *http.Response, respDir *dslconfig.ResponseDirective) bool {
 	if clientStream {
 		return true

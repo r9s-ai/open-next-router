@@ -75,6 +75,8 @@ func newBalanceGetCmd() *cobra.Command {
 	return cmd
 }
 
+// runBalanceGetWithOptions executes the balance get command using the parsed options.
+// All string fields in opts are TrimSpace'd internally; raw values are accepted.
 func runBalanceGetWithOptions(opts balanceGetOptions) error {
 	api := strings.TrimSpace(opts.api)
 	if api == "" {
@@ -182,6 +184,10 @@ func runBalanceGetWithOptions(opts balanceGetOptions) error {
 	return nil
 }
 
+// resolveTargetProviders resolves the target provider list from exactly one of:
+// a single provider name (provider), a comma-separated list (providersCSV), or all
+// providers in reg (allProviders). Returns an error when none or multiple options are given.
+// provider and providersCSV are TrimSpace'd internally; reg must be non-nil.
 func resolveTargetProviders(reg *dslconfig.Registry, provider, providersCSV string, allProviders bool) ([]string, error) {
 	p := strings.ToLower(strings.TrimSpace(provider))
 	if p != "" {

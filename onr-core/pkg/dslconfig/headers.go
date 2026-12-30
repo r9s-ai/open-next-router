@@ -115,6 +115,7 @@ func (p *ProviderHeaders) Effective(meta *dslmeta.Meta) (*PhaseHeaders, bool) {
 }
 
 // UsesAWSSigV4 reports whether the selected phase declares AWS SigV4 auth.
+// p must not be nil.
 func (p *ProviderHeaders) UsesAWSSigV4(meta *dslmeta.Meta) bool {
 	phase, ok := p.Effective(meta)
 	return ok && phase.AWSSigV4
@@ -134,6 +135,7 @@ func (p *ProviderHeaders) UsesOAuthMode(meta *dslmeta.Meta, mode string) bool {
 }
 
 // UsesGoogleServiceAccountOAuth reports whether the selected phase uses Google service account OAuth.
+// p must not be nil.
 func (p *ProviderHeaders) UsesGoogleServiceAccountOAuth(meta *dslmeta.Meta) bool {
 	return p.UsesOAuthMode(meta, oauthModeGoogleSA)
 }

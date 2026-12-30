@@ -93,6 +93,9 @@ func MapOpenAIChatCompletionsChunkToClaudeEventsObject(root apitypes.JSONObject)
 	return events, nil
 }
 
+// mapOpenAIFinishToClaudeStop converts an OpenAI finish_reason string to the
+// corresponding Anthropic stop_reason. finish is not pre-trimmed; unrecognized
+// values map to "end_turn".
 func mapOpenAIFinishToClaudeStop(finish string) string {
 	switch strings.TrimSpace(finish) {
 	case "length":

@@ -162,6 +162,9 @@ type adminAccessKeyResponse struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// Run resolves the provider source, dumps dir, and listen address from opts,
+// starts the HTTP server, and blocks until it exits. opts.ConfigPath and opts.ProvidersDir
+// are TrimSpace'd internally. opts.AdminToken falls back to ONR_ADMIN_WEB_TOKEN env var.
 func Run(opts Options) error {
 	providersPath := resolveProviderSourcePath(opts.ConfigPath, opts.ProvidersDir)
 	dumpsDir := resolveDumpsDir(opts.ConfigPath)
@@ -187,15 +190,23 @@ func Run(opts Options) error {
 	return http.ListenAndServe(listen, srv.Handler())
 }
 
+// NewServer creates a Server with the given providersDir and production defaults.
+// Primarily used for testing. providersDir must be non-empty.
 func NewServer(providersDir string) (*Server, error) {
 	return newServer(providersDir, defaultDumpsDir, defaultAPIBaseURL)
 }
 
 //nolint:unparam // Tests use this constructor with the embedded defaults.
+// newServer creates a Server without auth. providersDir, dumpsDir, and defaultBaseURL
+// must be non-empty. All three are TrimSpace'd by newServerWithOptions.
 func newServer(providersDir string, dumpsDir string, defaultBaseURL string) (*Server, error) {
 	return newServerWithOptions(providersDir, dumpsDir, defaultBaseURL, "", "", false)
 }
 
+// newServerWithOptions constructs a Server with explicit options.
+// providersDir must be non-empty. dumpsDir falls back to defaultDumpsDir when empty.
+// When cfgPath is non-empty, an adminservice.Service is initialised from it.
+// All string params are TrimSpace'd internally. requireAuth gates the admin API with token.
 func newServerWithOptions(providersDir, dumpsDir, defaultBaseURL, cfgPath, token string, requireAuth bool) (*Server, error) {
 	sourcePath := strings.TrimSpace(providersDir)
 	if sourcePath == "" {
@@ -226,6 +237,9 @@ func newServerWithOptions(providersDir, dumpsDir, defaultBaseURL, cfgPath, token
 	return s, nil
 }
 
+// Handler returns the HTTP handler for the server, mounting the index, assets,
+// and all API routes. The /api/ subtree is protected by authMiddleware.
+// s must not be nil.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
@@ -252,6 +266,8 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
+// Close closes the admin service (and its Redis connection). s may be nil (no-op).
+// s must not be nil.
 func (s *Server) Close() error {
 	if s == nil || s.service == nil {
 		return nil
@@ -259,6 +275,9 @@ func (s *Server) Close() error {
 	return s.service.Close()
 }
 
+// authMiddleware wraps next with Bearer token authentication when s.requireAuth is true.
+// Returns 503 when ONR_ADMIN_WEB_TOKEN is unconfigured, 401 when the token does not match.
+// next must be non-nil.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.requireAuth {
@@ -716,6 +735,8 @@ func (s *Server) handleAdminAccessKeys(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// safeAccessKey converts an AccessKeyRecord to a map suitable for JSON serialisation,
+// omitting the secret hash and other sensitive internal fields.
 func safeAccessKey(v controlplane.AccessKeyRecord) map[string]any {
 	return map[string]any{"name": v.Name, "status": v.Status, "subject_type": v.SubjectType, "subject_id": v.SubjectID, "created_at": v.CreatedAt, "expires_at": v.ExpiresAt, "version": v.Version, "metadata": v.Metadata}
 }
@@ -849,6 +870,10 @@ func (s *Server) handleAdminMigrate(w http.ResponseWriter, r *http.Request) {
 	writeJSONAny(w, http.StatusOK, adminAccessKeyResponse{OK: true, Report: report})
 }
 
+// validateCandidate validates content as the DSL for provider by applying it into a temp copy
+// of the config root and running dslconfig.ValidateProvidersPath.
+// provider must be a valid normalised provider name. content must be non-empty.
+// s must not be nil.
 func (s *Server) validateCandidate(provider string, content string) (dslconfig.LoadResult, string, error) {
 	name, err := normalizeProviderName(provider)
 	if err != nil {
@@ -905,6 +930,8 @@ func (s *Server) validateCandidate(provider string, content string) (dslconfig.L
 	return res, target.Path, nil
 }
 
+// normalizeProviderName lowercases and TrimSpace's raw, then validates it against
+// providerNamePattern. Returns an error when empty or invalid.
 func normalizeProviderName(raw string) (string, error) {
 	name := strings.ToLower(strings.TrimSpace(raw))
 	if name == "" {
@@ -973,6 +1000,11 @@ func decodeEditorHoverRequest(r *http.Request) (editorHoverRequest, error) {
 	return in, nil
 }
 
+// editorDocumentURI returns the LSP document URI and target file path for provider.
+// When the source is a merged file, the URI uses a synthetic per-provider path
+// under a "providers/" subdirectory so the editor can distinguish documents.
+// provider must be a valid normalised provider name.
+// s must not be nil.
 func (s *Server) editorDocumentURI(provider string) (string, string, error) {
 	name, err := normalizeProviderName(provider)
 	if err != nil {
@@ -993,10 +1025,14 @@ func (s *Server) editorDocumentURI(provider string) (string, string, error) {
 	return fileURI(abs), target.Path, nil
 }
 
+// fileURI converts an absolute filesystem path to a file:// URI.
+// path must be an absolute path; on Windows, backslashes are converted to forward slashes.
 func fileURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
 }
 
+// formatWarnings converts dslconfig.ValidationWarning values to their string representations.
+// Returns nil when warnings is empty.
 func formatWarnings(warnings []dslconfig.ValidationWarning) []string {
 	if len(warnings) == 0 {
 		return nil
@@ -1073,6 +1109,8 @@ func writeMethodNotAllowed(w http.ResponseWriter, allowed string) {
 	writeJSON(w, http.StatusMethodNotAllowed, providerResponse{OK: false, Error: "method not allowed"})
 }
 
+// writeTextAsset serves a static text asset with contentType for GET requests.
+// Returns 405 for non-GET methods. w and r must be non-nil; body must be non-empty.
 func writeTextAsset(w http.ResponseWriter, r *http.Request, contentType string, body string) {
 	if r.Method != http.MethodGet {
 		writeMethodNotAllowed(w, http.MethodGet)
@@ -1082,6 +1120,8 @@ func writeTextAsset(w http.ResponseWriter, r *http.Request, contentType string, 
 	_, _ = io.WriteString(w, body)
 }
 
+// resolveProviderSourcePath returns override (TrimSpace'd) when non-empty; otherwise
+// loads the config from cfgPath and delegates to cfgpkg.ResolveProviderDSLSource.
 func resolveProviderSourcePath(cfgPath, override string) string {
 	if path := strings.TrimSpace(override); path != "" {
 		return path
@@ -1091,6 +1131,8 @@ func resolveProviderSourcePath(cfgPath, override string) string {
 	return path
 }
 
+// resolveDumpsDir returns the dumps directory from the config at cfgPath, or defaultDumpsDir.
+// cfgPath is TrimSpace'd internally.
 func resolveDumpsDir(cfgPath string) string {
 	cfg, _ := store.LoadConfigIfExists(strings.TrimSpace(cfgPath))
 	if cfg != nil && strings.TrimSpace(cfg.TrafficDump.Dir) != "" {
@@ -1099,6 +1141,8 @@ func resolveDumpsDir(cfgPath string) string {
 	return defaultDumpsDir
 }
 
+// listProviders returns all provider names available from source, sorted alphabetically.
+// Handles merged-file, directory, and read-only sources.
 func listProviders(source providersource.Info) ([]string, error) {
 	if strings.TrimSpace(source.EditablePath) == "" {
 		if _, err := os.Stat(source.SourcePath); err != nil {
@@ -1138,6 +1182,9 @@ func listProviders(source providersource.Info) ([]string, error) {
 	return listProvidersInDir(source.EditablePath)
 }
 
+// listProvidersInDir returns all provider names from *.conf files in providersDir,
+// sorted alphabetically. Returns an empty slice when the directory does not exist.
+// providersDir must be non-empty.
 func listProvidersInDir(providersDir string) ([]string, error) {
 	entries, err := os.ReadDir(providersDir)
 	if err != nil {
@@ -1175,6 +1222,9 @@ func listProvidersInDir(providersDir string) ([]string, error) {
 	return out, nil
 }
 
+// readProviderContent reads the DSL content for provider from source.
+// Returns (targetFilePath, content, error). For merged-file sources only the
+// matching provider block is returned. provider must be a normalised provider name.
 func readProviderContent(source providersource.Info, provider string) (string, []byte, error) {
 	target, err := providersource.ResolveProviderTarget(source, provider)
 	if err != nil {
@@ -1203,6 +1253,9 @@ func readProviderContent(source providersource.Info, provider string) (string, [
 	return target.Path, b, nil
 }
 
+// writeProviderContent writes content for provider into source atomically.
+// For merged-file sources the provider block is upserted; for directory sources
+// the per-provider file is written directly. provider must be a normalised provider name.
 func writeProviderContent(source providersource.Info, provider string, content string) error {
 	target, err := providersource.ResolveProviderTarget(source, provider)
 	if err != nil {
@@ -1229,6 +1282,8 @@ func writeProviderContent(source providersource.Info, provider string, content s
 	return store.WriteAtomic(target.Path, []byte(content), false)
 }
 
+// mapSourcePathUnderTemp computes the corresponding path inside tmpRoot for path relative to configRoot.
+// All three arguments must be absolute paths. Returns an error when path is not under configRoot.
 func mapSourcePathUnderTemp(tmpRoot string, configRoot string, path string) (string, error) {
 	rel, err := filepath.Rel(configRoot, path)
 	if err != nil {
@@ -1237,10 +1292,14 @@ func mapSourcePathUnderTemp(tmpRoot string, configRoot string, path string) (str
 	return filepath.Join(tmpRoot, rel), nil
 }
 
+// sourceConfigRoot returns the directory containing the provider source file (Dir of SourcePath).
 func sourceConfigRoot(source providersource.Info) string {
 	return filepath.Dir(source.SourcePath)
 }
 
+// copyDirectory recursively copies all files from src to dst, preserving permissions.
+// Symlinks are not supported (returns an error). Skips non-existent src without error.
+// src and dst must be absolute paths.
 func copyDirectory(src, dst string) error {
 	if err := os.MkdirAll(dst, 0o750); err != nil {
 		return err
@@ -1303,6 +1362,8 @@ func readBodyLimit(rc io.Reader, limit int64) ([]byte, bool, error) {
 	return b, false, nil
 }
 
+// resolveDefaultAPIBaseURL returns the default API base URL from the ONR_ADMIN_WEB_CURL_API_BASE_URL
+// environment variable (trailing "/" stripped), or defaultAPIBaseURL when unset.
 func resolveDefaultAPIBaseURL() string {
 	if v := strings.TrimSpace(os.Getenv(envAPIBaseURL)); v != "" {
 		return strings.TrimRight(v, "/")
@@ -1310,6 +1371,8 @@ func resolveDefaultAPIBaseURL() string {
 	return defaultAPIBaseURL
 }
 
+// resolveListenAddress returns override (TrimSpace'd) when non-empty, then falls back to
+// the ONR_ADMIN_WEB_LISTEN environment variable, then defaultListen.
 func resolveListenAddress(override string) string {
 	if v := strings.TrimSpace(override); v != "" {
 		return v
@@ -1320,6 +1383,9 @@ func resolveListenAddress(override string) string {
 	return defaultListen
 }
 
+// renderIndexHTML injects defaultBaseURL (HTML-escaped, trailing "/" stripped) into the
+// embedded index.html template by replacing the __ONR_ADMIN_WEB_CURL_API_BASE_URL__ placeholder.
+// defaultBaseURL is TrimSpace'd; falls back to defaultAPIBaseURL when empty.
 func renderIndexHTML(defaultBaseURL string) string {
 	base := strings.TrimSpace(defaultBaseURL)
 	if base == "" {

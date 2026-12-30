@@ -59,6 +59,8 @@ func Validate(rules []dslconfig.RequestValidationRule, root map[string]any, head
 	return nil
 }
 
+// checkRule dispatches to the per-op check for a single resolved value.
+// rule must be non-nil and must have been config-validated (known op, compiled fields).
 func checkRule(rule *dslconfig.RequestValidationRule, value any, exists bool) *RequestValidationError {
 	switch rule.Op {
 	case dslconfig.ReqRuleRequired:
@@ -87,6 +89,8 @@ func checkRule(rule *dslconfig.RequestValidationRule, value any, exists bool) *R
 	panic("requestvalidate: unknown rule op " + rule.Op)
 }
 
+// checkRequired returns a failure when the target is absent or, for body sources,
+// null and rule.AllowNull is false. rule must be non-nil.
 func checkRequired(rule *dslconfig.RequestValidationRule, value any, exists bool) *RequestValidationError {
 	if !exists {
 		return failRule(rule, "is required")
@@ -97,6 +101,8 @@ func checkRequired(rule *dslconfig.RequestValidationRule, value any, exists bool
 	return nil
 }
 
+// checkType returns a failure when value's JSON type does not match rule.Type.
+// rule must be non-nil; rule.Type must be a dslconfig.ReqType* constant.
 func checkType(rule *dslconfig.RequestValidationRule, value any) *RequestValidationError {
 	if jsonTypeMatches(value, rule.Type) {
 		return nil
@@ -104,6 +110,8 @@ func checkType(rule *dslconfig.RequestValidationRule, value any) *RequestValidat
 	return failRule(rule, "must be of type "+rule.Type)
 }
 
+// jsonTypeMatches reports whether value's JSON type equals typ.
+// typ must be one of the dslconfig.ReqType* constants; unknown typ returns false.
 func jsonTypeMatches(value any, typ string) bool {
 	switch typ {
 	case dslconfig.ReqTypeNull:
@@ -130,6 +138,8 @@ func jsonTypeMatches(value any, typ string) bool {
 	return false
 }
 
+// checkRange validates that value is a number within [rule.Min, rule.Max].
+// rule must be non-nil; rule.Min and rule.Max may each be nil (unbounded on that side).
 func checkRange(rule *dslconfig.RequestValidationRule, value any) *RequestValidationError {
 	f, ok := rangeNumber(value)
 	if !ok {
@@ -144,6 +154,8 @@ func checkRange(rule *dslconfig.RequestValidationRule, value any) *RequestValida
 	return nil
 }
 
+// rangeNumber coerces value to a finite float64 for range comparison.
+// Accepts float64 or decimal string; NaN/Inf returns false.
 func rangeNumber(value any) (float64, bool) {
 	switch v := value.(type) {
 	case float64:
@@ -159,6 +171,8 @@ func rangeNumber(value any) (float64, bool) {
 	}
 }
 
+// failRangeBound builds a range violation error message from rule.Min/Max.
+// At least one of rule.Min and rule.Max must be non-nil; rule must be non-nil.
 func failRangeBound(rule *dslconfig.RequestValidationRule) *RequestValidationError {
 	switch {
 	case rule.Min != nil && rule.Max != nil:
@@ -170,6 +184,8 @@ func failRangeBound(rule *dslconfig.RequestValidationRule) *RequestValidationErr
 	}
 }
 
+// checkLen validates the length of a string (Unicode code points) or array.
+// rule must be non-nil; rule.MinLen and rule.MaxLen may each be nil (unbounded on that side).
 func checkLen(rule *dslconfig.RequestValidationRule, value any) *RequestValidationError {
 	var length int
 	switch v := value.(type) {
@@ -190,6 +206,8 @@ func checkLen(rule *dslconfig.RequestValidationRule, value any) *RequestValidati
 	return nil
 }
 
+// failLenBound builds a length violation error message from rule.MinLen/MaxLen.
+// At least one of rule.MinLen and rule.MaxLen must be non-nil; rule must be non-nil.
 func failLenBound(rule *dslconfig.RequestValidationRule) *RequestValidationError {
 	switch {
 	case rule.MinLen != nil && rule.MaxLen != nil:
@@ -201,6 +219,8 @@ func failLenBound(rule *dslconfig.RequestValidationRule) *RequestValidationError
 	}
 }
 
+// checkEnum validates that value is one of the allowed enum values.
+// rule must be non-nil; for body sources rule.LiteralValues is used, otherwise rule.StringValueSet.
 func checkEnum(rule *dslconfig.RequestValidationRule, value any) *RequestValidationError {
 	if rule.Source == dslconfig.ReqValidationSourceBody {
 		if bodyEnumMatches(value, rule.LiteralValues) {
@@ -244,6 +264,8 @@ func bodyEnumMatches(value any, literals []any) bool {
 	return false
 }
 
+// failRule creates a RequestValidationError for the given rule and condition string.
+// rule must be non-nil; condition is appended to the field name in the error message.
 func failRule(rule *dslconfig.RequestValidationRule, condition string) *RequestValidationError {
 	pathOrName := rule.Path
 	if rule.Source != dslconfig.ReqValidationSourceBody {

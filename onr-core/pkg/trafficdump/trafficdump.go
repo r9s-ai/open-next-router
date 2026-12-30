@@ -61,8 +61,11 @@ type Recorder struct {
 	err             error
 }
 
+// Enabled reports whether traffic dump is enabled in cfg.
 func Enabled(cfg Config) bool { return cfg.Enabled }
 
+// RequestID returns or generates the request ID using the default header key.
+// c must be non-nil; sets and returns a generated ID when none is found.
 func RequestID(c *gin.Context) string {
 	return RequestIDWithHeaderKey(c, "")
 }
@@ -453,6 +456,9 @@ func redactImageBase64Fields(body []byte) []byte {
 	})
 }
 
+// AppendOriginRequest writes the origin request body to the dump file.
+// c must be non-nil; body may be nil or empty; binary indicates non-text content.
+// No-op when no recorder is attached to c or the section is disabled.
 func AppendOriginRequest(c *gin.Context, body []byte, binary bool, truncated bool) {
 	if r := FromContext(c); r != nil {
 		if !r.sectionEnabled(sectionOriginRequest) {
@@ -476,6 +482,9 @@ func AppendOriginRequest(c *gin.Context, body []byte, binary bool, truncated boo
 	}
 }
 
+// AppendUpstreamRequest writes the upstream request to the dump file.
+// c must be non-nil; method and url should be non-empty; headers may be nil;
+// body may be nil or empty. No-op when no recorder is attached or section is disabled.
 func AppendUpstreamRequest(
 	c *gin.Context,
 	method string,
@@ -517,6 +526,9 @@ func AppendUpstreamRequest(
 	}
 }
 
+// AppendUpstreamResponse writes the upstream response to the dump file.
+// c must be non-nil; headers may be nil; body may be nil or empty.
+// No-op when no recorder is attached or the section is disabled.
 func AppendUpstreamResponse(
 	c *gin.Context,
 	statusLine string,
@@ -557,6 +569,9 @@ func AppendUpstreamResponse(
 	}
 }
 
+// AppendProxyResponse writes the proxy response body and status code to the dump file.
+// c must be non-nil; body may be nil or empty.
+// No-op when no recorder is attached or the section is disabled.
 func AppendProxyResponse(c *gin.Context, body []byte, binary bool, truncated bool, statusCode int) {
 	if r := FromContext(c); r != nil {
 		if !r.sectionEnabled(sectionProxyResponse) {
@@ -604,6 +619,8 @@ func AppendStreamSummary(c *gin.Context, bytesCopied int64, errMsg string, ignor
 	}
 }
 
+// LimitBytes truncates b to at most max bytes and reports whether it was truncated.
+// max <= 0 returns nil, false. b may be nil or empty (returns b, false).
 func LimitBytes(b []byte, max int) (out []byte, truncated bool) {
 	if max <= 0 {
 		return nil, false

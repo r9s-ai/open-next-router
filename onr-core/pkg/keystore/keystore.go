@@ -54,6 +54,9 @@ type fileFormat struct {
 
 var encValuePattern = regexp.MustCompile(`^ENC\[v1:aesgcm:([A-Za-z0-9+/=]+)\]$`)
 
+// Load reads and decrypts a keys.yaml file from the given path.
+// path must be non-empty and already trimmed. Returns an error if the file has
+// no valid provider keys and no access_keys after filtering.
 func Load(path string) (*Store, error) {
 	// #nosec G304 -- path is provided by trusted config.
 	b, err := os.ReadFile(path)
@@ -140,6 +143,7 @@ func Load(path string) (*Store, error) {
 
 // NextKey returns the next provider key in round-robin order.
 // It returns nil, false when the store is nil or the provider has no keys.
+// s must not be nil.
 func (s *Store) NextKey(provider string) (*Key, bool) {
 	if s == nil {
 		return nil, false
@@ -185,6 +189,7 @@ func (s *Store) AccessKeys() []AccessKey {
 }
 
 // HasProvider requires a non-nil Store receiver.
+// provider is normalized (lowercased, trimmed) before lookup; raw (untrimmed) value is accepted.
 func (s *Store) HasProvider(provider string) bool {
 	p := normalizeProvider(provider)
 	s.mu.Lock()
@@ -242,6 +247,8 @@ func decryptIfNeeded(raw string) (string, error) {
 }
 
 // Decrypt decrypts an ENC[v1:aesgcm:...] value into plaintext.
+// raw must match the ENC[v1:aesgcm:<base64>] format; raw is TrimSpaced internally.
+// Requires ONR_MASTER_KEY env var to be set to a 32-byte or base64-encoded 32-byte key.
 func Decrypt(raw string) (string, error) {
 	m := encValuePattern.FindStringSubmatch(strings.TrimSpace(raw))
 	if m == nil {
@@ -276,6 +283,8 @@ func Decrypt(raw string) (string, error) {
 	return string(pt), nil
 }
 
+// Encrypt encrypts plain into an ENC[v1:aesgcm:<base64>] value.
+// plain may be empty. Requires ONR_MASTER_KEY env var (same constraint as Decrypt).
 func Encrypt(plain string) (string, error) {
 	key, err := loadMasterKey()
 	if err != nil {

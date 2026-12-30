@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+// ColorizeStatusWith formats an HTTP status code as a string, optionally
+// wrapping it in ANSI color codes. status is any integer (no bounds required).
 func ColorizeStatusWith(status int, color bool) string {
 	if !color {
 		return fmt.Sprintf("%d", status)
@@ -32,6 +34,9 @@ func ColorizeStatusWith(status int, color bool) string {
 	}
 }
 
+// FormatRequestLineWithColor builds the default ONR access-log line.
+// clientIP and method are TrimSpace'd internally; raw values are accepted.
+// fields may be nil or empty. path is used verbatim.
 func FormatRequestLineWithColor(
 	ts time.Time,
 	status int,
@@ -58,6 +63,8 @@ func FormatRequestLineWithColor(
 	return base + " | " + extra
 }
 
+// formatFields serializes the access-log extra fields map to a space-separated
+// key=value string in a canonical order. fields may be nil.
 func formatFields(fields map[string]any) string {
 	if len(fields) == 0 {
 		return ""

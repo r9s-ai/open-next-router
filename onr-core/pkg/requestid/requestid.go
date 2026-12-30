@@ -12,8 +12,8 @@ const DefaultHeaderKey = "X-Request-Id"
 // HeaderKey keeps backward compatibility for callers that used the old constant.
 const HeaderKey = DefaultHeaderKey
 
-// ResolveHeaderKey returns the provided header key when non-empty,
-// otherwise falls back to the default request id header key.
+// ResolveHeaderKey returns the provided header key when non-empty after trimming,
+// otherwise falls back to DefaultHeaderKey. headerKey is trimmed internally; raw value accepted.
 func ResolveHeaderKey(headerKey string) string {
 	if v := strings.TrimSpace(headerKey); v != "" {
 		return v
