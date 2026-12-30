@@ -214,6 +214,43 @@ func TestClientApplyWebhookInvalidatesBalanceCache(t *testing.T) {
 	}
 }
 
+// TestNewEnabledClientIsNonNilAndLifecycle verifies that New with Enabled=true returns a
+// non-nil client, that Enabled() / BalanceEnabled() return the expected values, and that
+// Close() cleanly shuts down the background worker. This documents that Enabled() and
+// BalanceEnabled() always have a valid non-nil receiver: New returns a non-nil *Client
+// on success or an error, never (nil, nil).
+func TestNewEnabledClientIsNonNilAndLifecycle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	c, err := New(Config{
+		Enabled:          true,
+		BaseURL:          srv.URL,
+		ProjectID:        "proj",
+		APIKey:           "secret",
+		ExtractorRuleSet: "ers",
+		OutboxDir:        t.TempDir(),
+		RetryInterval:    5 * time.Millisecond,
+		RequestTimeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New enabled: err=%v", err)
+	}
+	if c == nil {
+		t.Fatal("New enabled: returned nil client")
+	}
+	if !c.Enabled() {
+		t.Fatal("enabled client: Enabled() should be true")
+	}
+	if c.BalanceEnabled() {
+		t.Fatal("enabled client without balance config: BalanceEnabled() should be false")
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("enabled client: Close err=%v", err)
+	}
+}
+
 // TestNewDisabledClientIsNonNil verifies that New with Enabled=false returns a non-nil
 // client whose Enabled/BalanceEnabled return false and whose operations are no-ops.
 func TestNewDisabledClientIsNonNil(t *testing.T) {

@@ -7,6 +7,26 @@ import (
 	"time"
 )
 
+// TestNewSystemLoggerIsNonNil verifies that NewSystemLogger returns a non-nil
+// logger on success. All public log methods on the returned logger therefore
+// cannot encounter a nil receiver — NewSystemLogger either returns a valid
+// *SystemLogger or an error; it never returns (nil, nil).
+func TestNewSystemLoggerIsNonNil(t *testing.T) {
+	l, err := NewSystemLogger("info")
+	if err != nil {
+		t.Fatalf("NewSystemLogger err=%v", err)
+	}
+	if l == nil {
+		t.Fatal("NewSystemLogger returned nil logger")
+	}
+	// All four public methods must work without panicking on a freshly
+	// constructed logger; Debug is filtered by the "info" level.
+	l.Debug(SystemCategoryServer, "probe", nil)
+	l.Info(SystemCategoryServer, "probe", nil)
+	l.Warn(SystemCategoryServer, "probe", nil)
+	l.Error(SystemCategoryServer, "probe", nil)
+}
+
 func TestParseSystemLogLevel(t *testing.T) {
 	t.Run("ok", func(t *testing.T) {
 		cases := []struct {

@@ -27,6 +27,28 @@ func newTestClient(t *testing.T) *Client {
 	return c
 }
 
+// TestNewClientIsNonNilAndCloseSucceeds verifies that New returns a non-nil
+// *Client on success and that Close succeeds without panicking. rdb is always
+// initialised inside New via redis.NewClient, so the previous nil guards on
+// c and c.rdb in Close were removed — this test documents that invariant.
+func TestNewClientIsNonNilAndCloseSucceeds(t *testing.T) {
+	mr := miniredis.RunT(t)
+	c, err := New(Config{
+		Addr:             "redis://" + mr.Addr(),
+		KeyPrefix:        "test",
+		OperationTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New: err=%v", err)
+	}
+	if c == nil {
+		t.Fatal("New: returned nil client")
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close: err=%v", err)
+	}
+}
+
 func TestAccessKeyRoundTripAndRevoke(t *testing.T) {
 	c := newTestClient(t)
 	secret, err := NewAccessKeySecret()
