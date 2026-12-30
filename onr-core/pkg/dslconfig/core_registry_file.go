@@ -15,6 +15,7 @@ import (
 // - Each provider must pass the same validations as single-file providers:
 //   - upstream_config.base_url is required and must be a string literal absolute URL
 //   - usage_extract / finish_reason_extract configs are validated
+//
 // r must not be nil.
 func (r *Registry) ReloadFromFile(path string) (LoadResult, error) {
 	p := strings.TrimSpace(path)

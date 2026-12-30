@@ -169,6 +169,7 @@ func (b *sseEventBuf) eventName() string {
 //     buffer until the next GC cycle, amplifying peak RSS under concurrency.
 //   - Chunked writes (flush buf to w mid-event): still multiple w.Write calls,
 //     so still multiple Flush calls per event — the problem we are solving.
+//
 // b must not be nil.
 func (b *sseEventBuf) writeRaw(w io.Writer) error {
 	var buf bytes.Buffer

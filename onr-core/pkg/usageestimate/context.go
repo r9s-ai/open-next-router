@@ -127,6 +127,7 @@ func NewEstimateContext(modelName, api string, estimateDirection EstimateDirecti
 	return c
 
 }
+
 // AddOverHead increments the overhead counter for kind by num.
 // ectx must be non-nil; num may be any integer (typically positive).
 func (ectx *EstimateContext) AddOverHead(kind OverHeadItemKind, num int) {

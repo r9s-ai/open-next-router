@@ -196,9 +196,10 @@ func NewServer(providersDir string) (*Server, error) {
 	return newServer(providersDir, defaultDumpsDir, defaultAPIBaseURL)
 }
 
-//nolint:unparam // Tests use this constructor with the embedded defaults.
 // newServer creates a Server without auth. providersDir, dumpsDir, and defaultBaseURL
 // must be non-empty. All three are TrimSpace'd by newServerWithOptions.
+//
+//nolint:unparam // Tests use this constructor with the embedded defaults.
 func newServer(providersDir string, dumpsDir string, defaultBaseURL string) (*Server, error) {
 	return newServerWithOptions(providersDir, dumpsDir, defaultBaseURL, "", "", false)
 }

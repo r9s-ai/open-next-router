@@ -18,8 +18,10 @@ func LoadOrInitKeysDoc(path string) (*yaml.Node, error) { return loadOrInitKeysD
 
 // LoadOrInitModelsDoc returns a non-nil YAML document on success.
 func LoadOrInitModelsDoc(path string) (*yaml.Node, error) { return loadOrInitModelsDoc(path) }
+
 // EncodeYAML serialises doc to YAML bytes using 2-space indentation. doc must be non-nil.
 func EncodeYAML(doc *yaml.Node) ([]byte, error) { return encodeYAML(doc) }
+
 // WriteAtomic writes data to path atomically via a .tmp file rename.
 // When backup is true a timestamped backup copy is created if path already exists.
 // path is TrimSpace'd; returns an error when empty.
@@ -49,6 +51,7 @@ func ResolveDataPaths(cfg *config.Config, keysPath, modelsPath string) (string, 
 	}
 	return kp, mp
 }
+
 // ResolveMasterKey returns the master API key from cfg.Auth.APIKey when non-empty,
 // otherwise falls back to the ONR_API_KEY environment variable. cfg may be nil.
 // The returned value is TrimSpace'd.
