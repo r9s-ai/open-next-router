@@ -77,7 +77,8 @@ type StreamMessage struct {
 
 // New creates and returns a Redis control-plane client from cfg.
 // cfg.Addr must be non-empty; other fields have documented defaults applied internally.
-// Returns an error when the address is empty or cannot be parsed as a Redis URL.
+// Returns a non-nil *Client on success, or an error when the address is empty or
+// cannot be parsed as a Redis URL.
 func New(cfg Config) (*Client, error) {
 	if strings.TrimSpace(cfg.Addr) == "" {
 		return nil, errors.New("redis address is required")

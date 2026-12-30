@@ -213,3 +213,34 @@ func TestClientApplyWebhookInvalidatesBalanceCache(t *testing.T) {
 		t.Fatalf("post-webhook Meterry requests=%d, want 2", got)
 	}
 }
+
+// TestNewDisabledClientIsNonNil verifies that New with Enabled=false returns a non-nil
+// client whose Enabled/BalanceEnabled return false and whose operations are no-ops.
+func TestNewDisabledClientIsNonNil(t *testing.T) {
+	c, err := New(Config{Enabled: false})
+	if err != nil {
+		t.Fatalf("New disabled: err=%v", err)
+	}
+	if c == nil {
+		t.Fatal("New disabled: returned nil client")
+	}
+	if c.Enabled() {
+		t.Fatal("disabled client: Enabled() should be false")
+	}
+	if c.BalanceEnabled() {
+		t.Fatal("disabled client: BalanceEnabled() should be false")
+	}
+	if err := c.ApplyWebhook("evt", "wallet.balance_changed", "api_key", "sub"); err != nil {
+		t.Fatalf("disabled client: ApplyWebhook err=%v", err)
+	}
+	allowed, err := c.CheckBalance(t.Context(), "api_key", "sub")
+	if err != nil {
+		t.Fatalf("disabled client: CheckBalance err=%v", err)
+	}
+	if !allowed {
+		t.Fatal("disabled client: CheckBalance should return true (allow)")
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("disabled client: Close err=%v", err)
+	}
+}

@@ -59,8 +59,9 @@ type Client struct {
 	once                    sync.Once
 }
 
-// New creates a Meterry billing client.
-// When cfg.Enabled is false a lightweight no-op client is returned.
+// New creates a Meterry billing client. The returned *Client is always non-nil.
+// When cfg.Enabled is false a lightweight no-op client is returned; its Enabled()
+// method returns false and all operations are no-ops.
 // All string fields in cfg are TrimSpace'd internally; raw values are accepted.
 // cfg.ControlPlane may be nil (uses file-based outbox/state instead of Redis).
 func New(cfg Config) (*Client, error) {
