@@ -861,6 +861,19 @@ func TestReadBoundedLine_MultiFragmentLine(t *testing.T) {
 	require.Equal(t, strings.Repeat("a", 50), string(line))
 }
 
+// TestReadBoundedLine_AcceptsGeminiImageLine verifies that the observed Gemini
+// image payload size is accepted by the shared SSE line budget.
+func TestReadBoundedLine_AcceptsGeminiImageLine(t *testing.T) {
+	const imageLineBytes = 4_227_072
+
+	content := strings.Repeat("x", imageLineBytes) + "\n"
+	br := bufio.NewReaderSize(strings.NewReader(content), 32*1024)
+
+	line, err := readBoundedLine(br)
+	require.NoError(t, err)
+	require.Len(t, line, imageLineBytes)
+}
+
 // TestReadBoundedLine_RejectsLongLineAcrossFragments verifies that readBoundedLine
 // returns ErrSSELineTooLong before accumulating the full over-limit line in memory,
 // even when the line spans multiple bufio.Reader fragments.

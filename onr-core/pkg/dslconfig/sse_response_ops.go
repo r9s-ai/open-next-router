@@ -37,7 +37,9 @@ var ErrSSETooManyLines = errors.New("sse: event exceeds maximum line count")
 // modifying them at runtime causes a data race. Test-only overrides must be
 // set before any goroutine that reads SSE begins.
 // Gemini image responses may place a base64-encoded image in one data line.
-var MaxSSELineBytes = 4 * 1024 * 1024 // 4 MiB
+// Keep this at the event budget so a valid single-line image event is not
+// rejected before MaxSSEEventBytes can enforce the total event bound.
+var MaxSSELineBytes = 8 * 1024 * 1024 // 8 MiB
 
 // MaxSSEEventBytes is the maximum total byte length of all lines in one SSE
 // event as tracked by sseEventBuf.addLine.
@@ -45,8 +47,8 @@ var MaxSSELineBytes = 4 * 1024 * 1024 // 4 MiB
 //
 // Declared as var rather than const for the same reason as MaxSSELineBytes.
 // Must not be modified after program initialization; see MaxSSELineBytes.
-// The larger event budget leaves room for a large data line plus SSE framing
-// and additional fields while keeping per-event accumulation bounded.
+// The event budget leaves room for a large data line plus SSE framing and
+// additional fields while keeping per-event accumulation bounded.
 var MaxSSEEventBytes = 8 * 1024 * 1024 // 8 MiB
 
 // MaxSSELinesPerEvent is the maximum number of non-empty lines in one SSE event.
@@ -321,7 +323,7 @@ func (w *SSEEventDataJSONWriter) Write(p []byte) (int, error) {
 		}
 		// \n found: w.partial + p[:idx] is the full assembled line. addLine will
 		// check the cumulative event total (MaxSSEEventBytes = 8 MiB), but that
-		// is a weaker per-line bound than MaxSSELineBytes (4 MiB). Check here
+		// is a weaker per-line bound than MaxSSELineBytes (8 MiB). Check here
 		// before writing to w.partial so the per-line limit is enforced uniformly
 		// regardless of whether the line spans multiple Write calls.
 		if w.partial.Len()+idx > MaxSSELineBytes {
