@@ -177,6 +177,8 @@ func Run(opts Options) error {
 	if err != nil {
 		return err
 	}
+	// Construction succeeded, so srv is non-nil even when the optional
+	// admin service was omitted. Close handles that configuration.
 	defer func() { _ = srv.Close() }()
 	listen := resolveListenAddress(opts.Listen)
 	log.Printf(
@@ -206,8 +208,9 @@ func newServer(providersDir string, dumpsDir string, defaultBaseURL string) (*Se
 
 // newServerWithOptions constructs a Server with explicit options.
 // providersDir must be non-empty. dumpsDir falls back to defaultDumpsDir when empty.
-// When cfgPath is non-empty, an adminservice.Service is initialised from it.
-// All string params are TrimSpace'd internally. requireAuth gates the admin API with token.
+// Success returns a non-nil server. A blank cfgPath leaves the service nil.
+// providersDir and dumpsDir are trimmed. defaultBaseURL is used for the UI.
+// When requireAuth is true, pass the trimmed token used to gate the admin API.
 func newServerWithOptions(providersDir, dumpsDir, defaultBaseURL, cfgPath, token string, requireAuth bool) (*Server, error) {
 	sourcePath := strings.TrimSpace(providersDir)
 	if sourcePath == "" {

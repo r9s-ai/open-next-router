@@ -27,7 +27,8 @@ type persistedSubjectState struct {
 
 // openSubjectState opens (or creates) the balance-state.json file inside dir,
 // loading any previously persisted blocked subjects and webhook IDs.
-// dir is TrimSpace'd; returns an error when empty or when the file is unreadable/malformed.
+// dir must be non-blank. The path uses dir as supplied. A missing file starts
+// with empty state. An unreadable or malformed file returns an error.
 func openSubjectState(dir string) (*subjectStateStore, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("meterry subject state directory is empty")
@@ -60,7 +61,7 @@ func openSubjectState(dir string) (*subjectStateStore, error) {
 }
 
 // isBlocked reports whether the subject identified by subjectType and subjectID is currently blocked.
-// subjectType and subjectID are used verbatim (not TrimSpace'd here). s must not be nil.
+// s must be non-nil. subjectKey trims both fields before lookup.
 func (s *subjectStateStore) isBlocked(subjectType, subjectID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -71,7 +72,8 @@ func (s *subjectStateStore) isBlocked(subjectType, subjectID string) bool {
 // eventID deduplicates repeated deliveries; empty eventIDs are not deduplicated.
 // eventType controls the transition: "wallet.insufficient_balance" or "usage_limit.exhausted" blocks;
 // "wallet.balance_changed" unblocks. Unknown event types are silently ignored.
-// All string parameters are used verbatim. s must not be nil.
+// s must be non-nil. ApplyWebhook supplies trimmed fields. Event IDs and
+// types are case-sensitive. subjectKey trims the subject fields again.
 func (s *subjectStateStore) applyWebhook(eventID, eventType, subjectType, subjectID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

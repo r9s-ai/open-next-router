@@ -70,13 +70,13 @@ func (s *Service) Close() error {
 	return s.cp.Close()
 }
 
-// Config returns the loaded config. s must not be nil.
+// Config returns the non-nil configuration loaded by New. s must be non-nil.
 func (s *Service) Config() *config.Config {
 	return s.cfg
 }
 
-// Client returns the control-plane Redis client, which may be nil when Redis is disabled.
-// s must not be nil.
+// Client returns the service-owned Redis client, or nil when Redis is disabled.
+// s must be non-nil. Callers must leave the client open for Service.Close.
 func (s *Service) Client() *controlplane.Client {
 	return s.cp
 }
@@ -178,6 +178,8 @@ func (s *Service) Overview(ctx context.Context) Overview {
 	o.FailureMode = c.Meterry.BalanceEnforcement.FailureMode
 	o.BalanceCacheTTL = c.Meterry.BalanceCacheTTL()
 	o.NegativeCacheTTL = c.Meterry.BalanceNegativeCacheTTL()
+	// New always loads the config but only constructs a Redis client when
+	// enabled. Probe that client with the caller's context.
 	if s.cp != nil {
 		o.ConsumerName = s.cp.BillingConsumerName()
 		if e := s.cp.Ping(ctx); e != nil {

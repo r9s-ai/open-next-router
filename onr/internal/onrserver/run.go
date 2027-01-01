@@ -40,8 +40,8 @@ type providersReloadResult struct {
 
 // Run loads the server configuration from cfgPath, initialises all runtime subsystems
 // (access log, providers, keys, models, Redis, proxy, pricing, billing), and starts the
-// Gin HTTP server. It blocks until the server exits. cfgPath is TrimSpace'd internally;
-// raw values are accepted.
+// Gin HTTP server. It blocks until the server exits. config.Load uses cfgPath
+// verbatim, so callers must supply the exact file path.
 func Run(cfgPath string) error {
 	startedAt := time.Now().Unix()
 
@@ -49,6 +49,8 @@ func Run(cfgPath string) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	// Startup requires a working logger. Only a successful constructor
+	// supplies the logger used by startup and reload handlers.
 	sysLogger, err := logx.NewSystemLogger(cfg.Logging.Level)
 	if err != nil {
 		return fmt.Errorf("init system log: %w", err)
@@ -104,6 +106,8 @@ func Run(cfgPath string) error {
 		if err != nil {
 			return fmt.Errorf("init Redis control plane: %w", err)
 		}
+		// New creates the client without probing Redis. Verify reachability
+		// before handing it to billing and request handlers.
 		if err := redisClient.Ping(context.Background()); err != nil {
 			_ = redisClient.Close()
 			return fmt.Errorf("connect Redis control plane: %w", err)
@@ -154,6 +158,8 @@ func Run(cfgPath string) error {
 	if err != nil {
 		return fmt.Errorf("init meterry billing: %w", err)
 	}
+	// New returns a client even with billing disabled. Only an enabled
+	// client owns a worker. Its deferred Close runs before Redis closes.
 	if meterryClient != nil && meterryClient.Enabled() {
 		defer func() { _ = meterryClient.Close() }()
 	}

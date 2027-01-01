@@ -176,9 +176,9 @@ func addAccessKeyFlags(cmd *cobra.Command, opts *accessKeyOptions, subject bool)
 	}
 }
 
-// openControlPlane loads the config from cfgPath (TrimSpace'd internally) and returns
-// a connected Redis control-plane client. Returns an error when redis.enabled is false.
-// The caller is responsible for calling Close on the returned client.
+// openControlPlane trims cfgPath and loads the config. Redis must be enabled.
+// Success gives the caller a non-nil client to close. The first command
+// checks connectivity because controlplane.New only initializes the client.
 func openControlPlane(cfgPath string) (*controlplane.Client, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {

@@ -75,10 +75,10 @@ type StreamMessage struct {
 	Values map[string]string
 }
 
-// New creates and returns a Redis control-plane client from cfg.
-// cfg.Addr must be non-empty; other fields have documented defaults applied internally.
-// Returns a non-nil *Client on success, or an error when the address is empty or
-// cannot be parsed as a Redis URL.
+// New returns a non-nil client with an initialized Redis handle on success.
+// cfg.Addr must be a Redis URL without surrounding whitespace. A blank or
+// invalid URL returns an error. New does not check connectivity. Use Ping
+// when startup requires a reachable server.
 func New(cfg Config) (*Client, error) {
 	if strings.TrimSpace(cfg.Addr) == "" {
 		return nil, errors.New("redis address is required")
@@ -120,18 +120,20 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// Close closes the underlying Redis connection. c must not be nil.
+// Close releases the Redis client created by New. c must be non-nil.
 func (c *Client) Close() error {
 	return c.rdb.Close()
 }
 
-// Ping sends a PING command to verify the Redis connection. ctx must be non-nil. c must be non-nil.
+// Ping checks Redis reachability within the configured operation timeout.
+// c must be a non-nil client from New and ctx must be non-nil.
 func (c *Client) Ping(ctx context.Context) error {
 	return c.withTimeout(ctx, func(ctx context.Context) error { return c.rdb.Ping(ctx).Err() })
 }
 
-// withTimeout wraps fn with a context derived from ctx bounded by c.timeout.
-// ctx must not be nil. c must not be nil.
+// withTimeout calls fn synchronously with a child of ctx and cancels it on
+// return. c, ctx and fn must be non-nil. The earlier of the parent deadline
+// and the configured operation timeout bounds the child context.
 func (c *Client) withTimeout(ctx context.Context, fn func(context.Context) error) error {
 	callCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -395,7 +397,7 @@ func (c *Client) RotateAccessKey(ctx context.Context, name string) (string, erro
 
 // GetSubjectState returns the billing/block state for the given subject. Returns a zero-value
 // SubjectState (not blocked) when the key does not exist. ctx must be non-nil. c must be non-nil.
-// subjectType and subjectID are used verbatim.
+// key trims whitespace and surrounding colons from subjectType and subjectID.
 func (c *Client) GetSubjectState(ctx context.Context, subjectType, subjectID string) (SubjectState, error) {
 	var raw string
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -415,7 +417,7 @@ func (c *Client) GetSubjectState(ctx context.Context, subjectType, subjectID str
 
 // SetSubjectState persists state for the given subject, overwriting any existing value.
 // UpdatedAt is set to time.Now().UTC() before writing. ctx must be non-nil. c must be non-nil.
-// subjectType and subjectID are used verbatim.
+// key trims whitespace and surrounding colons from subjectType and subjectID.
 func (c *Client) SetSubjectState(ctx context.Context, subjectType, subjectID string, state SubjectState) error {
 	state.UpdatedAt = time.Now().UTC()
 	raw, err := json.Marshal(state)
@@ -448,7 +450,7 @@ func (c *Client) MarkWebhook(ctx context.Context, eventID string, retention time
 
 // GetBalanceCache retrieves a cached balance entry for the given subject and currency.
 // Returns (zero, false, nil) when the key does not exist.
-// subjectType, subjectID, and currency are used verbatim (not TrimSpace'd).
+// The key normalizes subjectType, subjectID and currency as described by key.
 // ctx must be non-nil. c must be non-nil.
 func (c *Client) GetBalanceCache(ctx context.Context, subjectType, subjectID, currency string) (BalanceCacheValue, bool, error) {
 	var raw string
@@ -471,7 +473,7 @@ func (c *Client) GetBalanceCache(ctx context.Context, subjectType, subjectID, cu
 }
 
 // SetBalanceCache stores a balance cache entry for the given subject and currency with the specified TTL.
-// ttl=0 means no expiry. subjectType, subjectID, and currency are used verbatim (not TrimSpace'd).
+// ttl=0 means no expiry. The key normalizes subjectType, subjectID and currency.
 // ctx must be non-nil. c must be non-nil.
 func (c *Client) SetBalanceCache(ctx context.Context, subjectType, subjectID, currency string, value BalanceCacheValue, ttl time.Duration) error {
 	raw, err := json.Marshal(value)
@@ -485,7 +487,7 @@ func (c *Client) SetBalanceCache(ctx context.Context, subjectType, subjectID, cu
 
 // InvalidateBalanceCache removes the cached balance entry for the given subject and currency.
 // A no-op (nil error) when the key does not exist.
-// subjectType, subjectID, and currency are used verbatim (not TrimSpace'd).
+// The key normalizes subjectType, subjectID and currency.
 // ctx must be non-nil. c must be non-nil.
 func (c *Client) InvalidateBalanceCache(ctx context.Context, subjectType, subjectID, currency string) error {
 	return c.withTimeout(ctx, func(ctx context.Context) error {
@@ -520,8 +522,10 @@ func (c *Client) EnsureBillingGroup(ctx context.Context) error {
 }
 
 // ReadBilling reads up to count new (un-delivered) billing messages from the stream using this
-// client's consumer group. block specifies how long to wait for new messages; 0 returns
-// immediately. Returns nil when no messages are available.
+// client's consumer group. A negative block omits BLOCK, zero requests an
+// indefinite wait, and a positive value sets the Redis wait time in whole
+// milliseconds. The call also uses withTimeout. Returns nil when Redis
+// reports no messages.
 // ctx must be non-nil. c must be non-nil.
 func (c *Client) ReadBilling(ctx context.Context, count int, block time.Duration) ([]StreamMessage, error) {
 	return c.readBilling(ctx, count, block, ">")
@@ -660,7 +664,8 @@ func (c *Client) DeadLetterBilling(ctx context.Context, streamID string, payload
 // AcquireBalanceRefreshLock attempts to acquire a distributed lock for a balance-refresh operation
 // using a SetNX on a key derived from subjectType, subjectID, and currency.
 // Returns (true, nil) when the lock is acquired; (false, nil) when it is already held.
-// token is TrimSpace'd internally; returns an error when empty after trimming.
+// A blank token returns an error. Redis stores the original token verbatim,
+// so ReleaseBalanceRefreshLock must receive the same string.
 // ttl controls how long the lock is held before automatic release; 0 means no expiry.
 // ctx must be non-nil. c must be non-nil.
 func (c *Client) AcquireBalanceRefreshLock(ctx context.Context, subjectType, subjectID, currency, token string, ttl time.Duration) (bool, error) {

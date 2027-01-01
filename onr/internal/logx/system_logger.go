@@ -58,7 +58,7 @@ func (l *SystemLogger) SetNowFunc(now func() time.Time) {
 	l.now = now
 }
 
-// NewSystemLogger creates a system logger writing to os.Stderr.
+// NewSystemLogger returns a non-nil logger writing to os.Stderr on success.
 // level is one of "debug", "info", "warn", "error"; empty defaults to "info".
 // level is TrimSpace'd and lowercased internally; raw values are accepted.
 func NewSystemLogger(level string) (*SystemLogger, error) {
@@ -68,7 +68,8 @@ func NewSystemLogger(level string) (*SystemLogger, error) {
 	})
 }
 
-// NewSystemLoggerWithOptions creates a system logger with explicit options.
+// NewSystemLoggerWithOptions returns a non-nil logger with an initialized
+// writer and clock, or nil and an error for an invalid level.
 // opts.Writer may be nil (falls back to os.Stderr).
 // opts.Level is TrimSpace'd; empty defaults to "info".
 // opts.Color may be nil (auto-detected from terminal capability and NO_COLOR env).
@@ -153,7 +154,8 @@ func (l *SystemLogger) Error(category string, msg string, fields map[string]any)
 	l.log(SystemLogLevelError, category, msg, fields)
 }
 
-// log is the central emit method. l must not be nil.
+// log emits one entry unless level is below the configured minimum.
+// l must be a non-nil logger initialized by a constructor.
 // category is normalized to a known constant; unknown categories fall back to SystemCategoryServer.
 // msg and fields are raw; fields may be nil.
 func (l *SystemLogger) log(level SystemLogLevel, category string, msg string, fields map[string]any) {

@@ -33,7 +33,8 @@ func (c *checkList) Set(value string) error {
 }
 
 // String implements flag.Value by returning the comma-joined list of check names.
-// Returns "" when the list is empty. c must not be nil.
+// c must be non-nil. Flag registration passes the address of opts.checks
+// before any flags are parsed, so an empty or nil slice returns "".
 func (c *checkList) String() string {
 	if len(*c) == 0 {
 		return ""

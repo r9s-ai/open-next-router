@@ -15,7 +15,7 @@ import (
 // enqueueBillingEvent constructs and enqueues a Meterry billing event from the proxy result.
 // No-ops when cfg or sink is nil, sink is not enabled, c or res is nil, or no billable
 // subject ID can be resolved. cfg.Meterry.OnlyBillableSuccess skips non-2xx responses.
-// cfg and sink must satisfy their respective non-nil contracts for use; c and res must be non-nil.
+// The nil checks allow callers to omit any of cfg, sink, c or res.
 func enqueueBillingEvent(cfg *config.Config, sink *meterry.Client, c *gin.Context, res *proxy.Result) {
 	if cfg == nil || sink == nil || !sink.Enabled() || c == nil || res == nil {
 		return
@@ -72,6 +72,8 @@ func enforceBillingBalance(cfg *config.Config, sink *meterry.Client, c *gin.Cont
 		return true
 	}
 	subjectType := strings.TrimSpace(cfg.Meterry.SubjectType)
+	// CheckBalance forwards these values to Meterry on a cache miss.
+	// Normalize them here so the lookup and cache use the same identity.
 	allowed, err := sink.CheckBalance(requestContext(c), subjectType, subjectID)
 	if err != nil {
 		if strings.EqualFold(strings.TrimSpace(cfg.Meterry.BalanceEnforcement.FailureMode), "open") {

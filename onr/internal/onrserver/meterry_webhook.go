@@ -53,6 +53,8 @@ func meterryWebhookHandler(cfg *config.Config, billing *meterry.Client) gin.Hand
 			return
 		}
 		subjectType, subjectID := event.Subject()
+		// The file store matches event types exactly. Normalize the name
+		// here so standalone and Redis-backed deployments agree.
 		if err := billing.ApplyWebhook(event.ID, strings.ToLower(strings.TrimSpace(event.Type)), subjectType, subjectID); err != nil {
 			c.AbortWithStatus(http.StatusInternalServerError)
 			return
