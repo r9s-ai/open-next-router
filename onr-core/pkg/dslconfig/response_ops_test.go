@@ -552,6 +552,14 @@ func TestTransformSSEEventDataJSON_LargeRawEvent(t *testing.T) {
 	require.Contains(t, cw.buf.String(), largeData)
 }
 
+func TestTransformSSEEventDataJSON_AllowsLargeImageEvent(t *testing.T) {
+	line := "data: " + strings.Repeat("A", 1*1024*1024) + "\n"
+	in := strings.Repeat(line, 5) + "\n"
+
+	err := TransformSSEEventDataJSON(strings.NewReader(in), io.Discard, &dslmeta.Meta{}, nil, nil)
+	require.NoError(t, err)
+}
+
 // TestTransformSSEEventDataJSON_LargeJSONEvent verifies that a large JSON
 // payload (64 KB content field) is transformed correctly via writeNormalizedJSON
 // and produces exactly one Write to the destination.
@@ -851,6 +859,19 @@ func TestReadBoundedLine_MultiFragmentLine(t *testing.T) {
 	line, err := readBoundedLine(br)
 	require.NoError(t, err)
 	require.Equal(t, strings.Repeat("a", 50), string(line))
+}
+
+// TestReadBoundedLine_AcceptsGeminiImageLine verifies that the observed Gemini
+// image payload size is accepted by the shared SSE line budget.
+func TestReadBoundedLine_AcceptsGeminiImageLine(t *testing.T) {
+	const imageLineBytes = 4_227_072
+
+	content := strings.Repeat("x", imageLineBytes) + "\n"
+	br := bufio.NewReaderSize(strings.NewReader(content), 32*1024)
+
+	line, err := readBoundedLine(br)
+	require.NoError(t, err)
+	require.Len(t, line, imageLineBytes)
 }
 
 // TestReadBoundedLine_RejectsLongLineAcrossFragments verifies that readBoundedLine
