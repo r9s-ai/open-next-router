@@ -19,6 +19,11 @@ type Event struct {
 	Metadata        map[string]any `json:"metadata,omitempty"`
 }
 
+// NewEvent constructs a normalized Meterry usage Event ready for enqueuing.
+// All string parameters (requestID, provider, api, model, usageStage, subjectType, subjectID, appname)
+// are TrimSpace'd internally; raw values are accepted.
+// usage and pricingHints may be nil; they are shallow-cloned before use.
+// status is the HTTP response status code with no specific bounds enforced.
 func NewEvent(requestID string, provider string, api string, model string, stream bool, status int, usageStage string, usage map[string]any, subjectType string, subjectID string, appname string, pricingHints map[string]any) Event {
 	rid := strings.TrimSpace(requestID)
 	provider = strings.TrimSpace(provider)
@@ -64,6 +69,10 @@ func NewEvent(requestID string, provider string, api string, model string, strea
 	return e
 }
 
+// billingItems converts a usage map into the Meterry billing items slice.
+// Keys "input_tokens", "output_tokens", and "cache_read_tokens" are mapped to
+// the corresponding Meterry metric names; zero/negative values are excluded.
+// usage may be nil; returns nil when empty or no positive values are found.
 func billingItems(usage map[string]any) []map[string]any {
 	if len(usage) == 0 {
 		return nil
@@ -81,6 +90,8 @@ func billingItems(usage map[string]any) []map[string]any {
 	return items
 }
 
+// numberPositive reports whether v is a numeric type with a positive (> 0) value.
+// Only int, int64, and float64 are recognized; all other types return false.
 func numberPositive(v any) bool {
 	switch n := v.(type) {
 	case int:
@@ -94,6 +105,10 @@ func numberPositive(v any) bool {
 	}
 }
 
+// normalizeUsageAliases returns a shallow clone of in with canonical aliases added:
+// "input_tokens" → "prompt_tokens", "output_tokens" → "completion_tokens",
+// "cache_read_tokens" → "cached_tokens" (only when the target key is absent).
+// in may be nil; returns nil when empty.
 func normalizeUsageAliases(in map[string]any) map[string]any {
 	out := cloneMap(in)
 	if len(out) == 0 {
@@ -117,6 +132,7 @@ func normalizeUsageAliases(in map[string]any) map[string]any {
 	return out
 }
 
+// cloneMap returns a shallow copy of in. in may be nil; returns nil when empty.
 func cloneMap(in map[string]any) map[string]any {
 	if len(in) == 0 {
 		return nil

@@ -30,11 +30,18 @@ import (
 	"github.com/r9s-ai/open-next-router/pkg/controlplane"
 )
 
+// providersReloadResult holds the outcome of a provider configuration reload,
+// including the raw DSL load result and the list of provider names whose
+// configuration changed (added, removed, or modified).
 type providersReloadResult struct {
 	LoadResult       dslconfig.LoadResult
 	ChangedProviders []string
 }
 
+// Run loads the server configuration from cfgPath, initialises all runtime subsystems
+// (access log, providers, keys, models, Redis, proxy, pricing, billing), and starts the
+// Gin HTTP server. It blocks until the server exits. config.Load uses cfgPath
+// verbatim, so callers must supply the exact file path.
 func Run(cfgPath string) error {
 	startedAt := time.Now().Unix()
 
@@ -42,6 +49,8 @@ func Run(cfgPath string) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	// Startup requires a working logger. Only a successful constructor
+	// supplies the logger used by startup and reload handlers.
 	sysLogger, err := logx.NewSystemLogger(cfg.Logging.Level)
 	if err != nil {
 		return fmt.Errorf("init system log: %w", err)
@@ -97,6 +106,8 @@ func Run(cfgPath string) error {
 		if err != nil {
 			return fmt.Errorf("init Redis control plane: %w", err)
 		}
+		// New creates the client without probing Redis. Verify reachability
+		// before handing it to billing and request handlers.
 		if err := redisClient.Ping(context.Background()); err != nil {
 			_ = redisClient.Close()
 			return fmt.Errorf("connect Redis control plane: %w", err)
@@ -147,6 +158,8 @@ func Run(cfgPath string) error {
 	if err != nil {
 		return fmt.Errorf("init meterry billing: %w", err)
 	}
+	// New returns a client even with billing disabled. Only an enabled
+	// client owns a worker. Its deferred Close runs before Redis closes.
 	if meterryClient != nil && meterryClient.Enabled() {
 		defer func() { _ = meterryClient.Close() }()
 	}
@@ -231,8 +244,10 @@ func openAccessLogger(cfg *config.Config) (*log.Logger, io.Closer, bool, error) 
 	return log.New(f, "", 0), f, false, nil
 }
 
+// closerFunc is an adapter that lets a plain function satisfy io.Closer.
 type closerFunc func() error
 
+// Close calls the underlying function and returns its error.
 func (c closerFunc) Close() error { return c() }
 
 // writePIDFile requires a non-nil config loaded by Run.
@@ -320,6 +335,9 @@ func reloadRuntime(cfg *config.Config, st *state, reg *dslconfig.Registry, pclie
 	return providersRes, nil
 }
 
+// logSkippedProviders emits a warning for each provider file skipped during load or reload.
+// logger must not be nil. providersPath, skipped, and skippedReasons are used verbatim.
+// reloading distinguishes the log phase label ("load" vs "reload").
 func logSkippedProviders(logger *logx.SystemLogger, providersPath string, skipped []string, skippedReasons map[string]string, reloading bool) {
 	if len(skipped) == 0 {
 		return
@@ -367,6 +385,8 @@ func logStartupSummary(logger *logx.SystemLogger, cfg *config.Config, cfgPath st
 	})
 }
 
+// logReloadFailed emits an error log when a reload fails. No-ops when err is nil.
+// logger must not be nil. source is the reload trigger identifier (e.g. "signal", "fswatch").
 func logReloadFailed(logger *logx.SystemLogger, source string, err error) {
 	if err == nil {
 		return
@@ -403,6 +423,9 @@ func accessLogTarget(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.Logging.AccessLogPath)
 }
 
+// resolveListenURL converts a raw listen address (e.g. ":8080", "0.0.0.0:8080")
+// to a full http:// URL for display. listen is TrimSpace'd internally; raw values accepted.
+// Returns "" for empty input.
 func resolveListenURL(listen string) string {
 	v := strings.TrimSpace(listen)
 	if v == "" {
@@ -429,6 +452,8 @@ func resolveListenURL(listen string) string {
 	return "http://" + v
 }
 
+// providerNamesForLog returns a comma-joined string of provider names for log fields.
+// Returns "<none>" when names is empty.
 func providerNamesForLog(names []string) string {
 	if len(names) == 0 {
 		return "<none>"
@@ -450,6 +475,9 @@ func snapshotProviderFingerprints(reg *dslconfig.Registry) map[string]string {
 	return out
 }
 
+// providerFingerprint returns a stable JSON string capturing the fields that affect
+// provider behaviour. Used to detect meaningful changes across reloads.
+// Falls back to a path+content concatenation when JSON marshalling fails.
 func providerFingerprint(pf dslconfig.ProviderFile) string {
 	type providerFingerprintSnapshot struct {
 		Path     string                               `json:"path,omitempty"`
@@ -484,6 +512,9 @@ func providerFingerprint(pf dslconfig.ProviderFile) string {
 	return string(b)
 }
 
+// diffChangedProviderNames returns the sorted list of provider names that differ
+// between the before and after fingerprint snapshots (added, removed, or modified).
+// before and after may be nil or empty.
 func diffChangedProviderNames(before map[string]string, after map[string]string) []string {
 	changed := make([]string, 0)
 	for name, prev := range before {

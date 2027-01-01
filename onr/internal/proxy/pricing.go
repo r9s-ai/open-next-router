@@ -35,6 +35,10 @@ func (c *Client) isPricingEnabled() bool {
 	return c.pricingEnabled
 }
 
+// computeCost computes the cost breakdown for a request using the configured pricing resolver.
+// Returns nil when usage is nil, pricing is disabled, or the resolver returns no result.
+// c must be non-nil. meta must be non-nil. provider, keyName are used verbatim.
+// usage must be the map[string]any from usageMap; may be nil (returns nil immediately).
 func (c *Client) computeCost(
 	meta *dslmeta.Meta,
 	provider string,

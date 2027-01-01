@@ -8,6 +8,9 @@ import (
 	"syscall"
 )
 
+// isClientDisconnectErr reports whether err indicates the downstream client disconnected
+// (context.Canceled, EPIPE, ECONNRESET, or their string equivalents).
+// Returns false when err is nil.
 func isClientDisconnectErr(err error) bool {
 	if err == nil {
 		return false

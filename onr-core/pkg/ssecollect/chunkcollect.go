@@ -23,6 +23,11 @@ type ChunkCollector interface {
 
 type ChunkCollecter = ChunkCollector
 
+// NewChunkCollector returns a ChunkCollector for the given mode.
+// mode is normalized (lowercased and trimmed) internally; accepted values include
+// "openai_chat_completions" / "chat.completions", "openai_responses" / "responses",
+// "anthropic_messages" / "claude.messages", "gemini_generate_content" / "gemini.stream_generate_content" /
+// "gemini.streamgeneratecontent". Returns ErrUnsupportedMode for unrecognized modes.
 func NewChunkCollector(mode string) (ChunkCollector, error) {
 	switch NormalizeMode(mode) {
 	case "openai_chat_completions", "chat.completions":
@@ -38,6 +43,9 @@ func NewChunkCollector(mode string) (ChunkCollector, error) {
 	}
 }
 
+// parseChunkObject parses one SSE data payload into a JSON object.
+// payload may be nil or "[DONE]" (returns nil, true, nil). Returns ErrInvalidChunkPayload
+// for non-object JSON or upstream error objects.
 func parseChunkObject(payload []byte) (map[string]any, bool, error) {
 	payload = bytes.TrimSpace(payload)
 	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {

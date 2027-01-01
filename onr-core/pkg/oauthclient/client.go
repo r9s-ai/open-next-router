@@ -85,6 +85,8 @@ type flight struct {
 }
 
 // New returns a non-nil OAuth client.
+// httpClient may be nil (falls back to http.DefaultClient).
+// persistDir is trimmed internally; an empty persistDir disables token persistence regardless of persistEnabled.
 func New(httpClient *http.Client, persistEnabled bool, persistDir string) *Client {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
@@ -98,6 +100,8 @@ func New(httpClient *http.Client, persistEnabled bool, persistDir string) *Clien
 	}
 }
 
+// Invalidate removes a cached token so the next GetToken call re-fetches.
+// Requires a non-nil Client receiver. cacheKey is trimmed; an empty key is a no-op.
 func (c *Client) Invalidate(cacheKey string) {
 	key := strings.TrimSpace(cacheKey)
 	if key == "" {
@@ -108,6 +112,10 @@ func (c *Client) Invalidate(cacheKey string) {
 	c.mu.Unlock()
 }
 
+// GetToken returns a valid cached token or fetches a new one when the cache is empty or expired.
+// Requires a non-nil Client receiver and a non-nil ctx.
+// in.CacheKey must be non-empty after trimming. in.TokenURL must be non-empty unless in.Mode
+// is "google_service_account_file". Concurrent callers for the same key are coalesced (single-flight).
 func (c *Client) GetToken(ctx context.Context, in AcquireInput) (Token, error) {
 	key := strings.TrimSpace(in.CacheKey)
 	if key == "" {
@@ -347,6 +355,10 @@ func loadServiceAccountCredential(filePath string, jsonContent string) (serviceA
 	return parseServiceAccountCredential([]byte(raw))
 }
 
+// LoadServiceAccountCredentialInfo loads and parses a Google service account credential,
+// returning only the public metadata (project ID, client email, token URI).
+// jsonContent is preferred; when empty, filePath is read from disk (must be non-empty).
+// Both strings are trimmed internally.
 func LoadServiceAccountCredentialInfo(filePath string, jsonContent string) (ServiceAccountCredentialInfo, error) {
 	cred, err := loadServiceAccountCredential(filePath, jsonContent)
 	if err != nil {
@@ -359,6 +371,9 @@ func LoadServiceAccountCredentialInfo(filePath string, jsonContent string) (Serv
 	}, nil
 }
 
+// ParseServiceAccountCredentialInfo parses a Google service account JSON string.
+// jsonContent must be valid JSON with project_id, client_email, and private_key fields.
+// jsonContent is trimmed internally.
 func ParseServiceAccountCredentialInfo(jsonContent string) (ServiceAccountCredentialInfo, error) {
 	return LoadServiceAccountCredentialInfo("", jsonContent)
 }

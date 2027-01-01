@@ -15,6 +15,10 @@ import (
 	"github.com/r9s-ai/open-next-router/onr/internal/logx"
 )
 
+// estimateNonStreamUsage extracts and estimates token usage from a non-streaming response body.
+// estCfg may be nil (falls back to pure upstream extraction). meta must be non-nil.
+// api and model are used verbatim (not TrimSpace'd here). reqBody and metricsBody may be empty.
+// Returns (usage, usageStage, upstreamUsage); upstreamUsage is nil when extraction fails.
 func estimateNonStreamUsage(
 	estCfg *usageestimate.Config,
 	pf dslconfig.ProviderFile,
@@ -131,6 +135,9 @@ func requestAudioPayloads(gc *gin.Context) [][]byte {
 	return [][]byte{data}
 }
 
+// extractNonStreamFinishReason attempts to extract the finish reason from the response.
+// meta must be non-nil. metricsObj is preferred when non-nil; falls back to metricsBody.
+// Returns "" when no finish-reason config matches or extraction fails.
 func extractNonStreamFinishReason(
 	pf dslconfig.ProviderFile,
 	meta *dslmeta.Meta,
@@ -155,11 +162,14 @@ func extractNonStreamFinishReason(
 	return finishReason
 }
 
+// shouldEstimateUsage reports whether usage estimation should run for the given HTTP status code.
+// Only HTTP 200 responses carry usable usage data.
 func shouldEstimateUsage(statusCode int) bool {
 	return statusCode == http.StatusOK
 }
 
-// logUsageFactsDebug requires a non-nil Client receiver.
+// logUsageFactsDebug requires a non-nil Client receiver. c.SystemLogger must not be nil;
+// it is always set during Client construction in onrserver.Run.
 func (c *Client) logUsageFactsDebug(
 	gc *gin.Context,
 	provider string,
@@ -192,6 +202,8 @@ func (c *Client) logUsageFactsDebug(
 	c.SystemLogger.Debug(logx.SystemCategoryServer, "usage facts extracted", fields)
 }
 
+// usageMap converts a dslconfig.Usage struct into a flat map[string]any for the proxy Result.
+// u may be nil (returns nil). Totals are re-normalized via usageestimate.Estimate.
 func usageMap(u *dslconfig.Usage) map[string]any {
 	if u == nil {
 		return nil

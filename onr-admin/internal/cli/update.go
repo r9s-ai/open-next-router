@@ -34,6 +34,8 @@ const (
 	defaultUpdateRepo = "r9s-ai/open-next-router"
 )
 
+// updateOptions holds parsed flag values for the update command.
+// All string fields are raw; they are TrimSpace'd by the update functions.
 type updateOptions struct {
 	version string
 	repo    string
@@ -47,6 +49,8 @@ type updateOptions struct {
 	backup bool
 }
 
+// updateDeps holds injected dependencies used by the update command, primarily to allow
+// testing without real network calls. httpClient and lookPath must be non-nil when used.
 type updateDeps struct {
 	httpClient *http.Client
 	lookPath   func(file string) (string, error)
@@ -55,10 +59,13 @@ type updateDeps struct {
 	goarch     string
 }
 
+// updateResult is the result returned by individual update operations.
+// applyHint is true when the caller should print a reload hint.
 type updateResult struct {
 	applyHint bool
 }
 
+// These function variables allow test injection of the update implementations.
 var (
 	resolveUpdateReleaseTagFn = resolveUpdateReleaseTag
 	runUpdateOnrFn            = runUpdateOnr
@@ -66,6 +73,8 @@ var (
 	runUpdateProvidersFn      = runUpdateProviders
 )
 
+// defaultUpdateDeps returns production-ready update dependencies using the real HTTP client,
+// exec.LookPath, time.Now, and the current platform GOOS/GOARCH.
 func defaultUpdateDeps() updateDeps {
 	return updateDeps{
 		httpClient: &http.Client{Timeout: 45 * time.Second},
@@ -121,6 +130,8 @@ func newUpdateTargetCmd(target string, opts *updateOptions) *cobra.Command {
 	return cmd
 }
 
+// setUpdateFlagErrorFunc installs a custom flag-error handler on cmd that rewords the
+// "--all flag not supported" error to suggest `onr-admin update all` instead.
 func setUpdateFlagErrorFunc(cmd *cobra.Command) {
 	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
 		if err == nil {
@@ -162,6 +173,9 @@ func runUpdateTarget(ctx context.Context, target string, opts updateOptions, dep
 	}
 }
 
+// runUpdateAll sequentially updates onr, providers, and onr-admin at the specified releaseTag.
+// All failures are logged but do not short-circuit; a summary error is returned when any target fails.
+// ctx must be non-nil. out must be non-nil.
 func runUpdateAll(ctx context.Context, releaseTag string, opts updateOptions, deps updateDeps, out io.Writer) error {
 	targets := []string{"onr", "providers", "onr-admin"}
 	success := 0
@@ -192,6 +206,8 @@ func runUpdateAll(ctx context.Context, releaseTag string, opts updateOptions, de
 	return nil
 }
 
+// runUpdateSingle dispatches to the per-target update function (onr, onr-admin, or providers).
+// ctx must be non-nil. out must be non-nil. target must be one of "onr", "onr-admin", "providers".
 func runUpdateSingle(ctx context.Context, target string, releaseTag string, opts updateOptions, deps updateDeps, out io.Writer) (updateResult, error) {
 	switch target {
 	case "onr":
@@ -205,6 +221,9 @@ func runUpdateSingle(ctx context.Context, target string, releaseTag string, opts
 	}
 }
 
+// runUpdateOnr downloads the onr binary for the target release and writes it to disk
+// if its content has changed. Returns applyHint=true when the binary was updated.
+// ctx must be non-nil. out must be non-nil.
 func runUpdateOnr(ctx context.Context, releaseTag string, opts updateOptions, deps updateDeps, out io.Writer) (updateResult, error) {
 	binPath, err := resolveBinaryTargetPath(strings.TrimSpace(opts.onrBinPath), "onr", deps.lookPath)
 	if err != nil {
@@ -232,6 +251,9 @@ func runUpdateOnr(ctx context.Context, releaseTag string, opts updateOptions, de
 	return updateResult{applyHint: changed}, nil
 }
 
+// runUpdateOnrAdmin downloads the onr-admin binary for the target release and writes it to disk
+// if its content has changed. Not supported on Windows (returns an error immediately).
+// ctx must be non-nil. out must be non-nil.
 func runUpdateOnrAdmin(ctx context.Context, releaseTag string, opts updateOptions, deps updateDeps, out io.Writer) (updateResult, error) {
 	if deps.goos == "windows" {
 		return updateResult{}, errors.New("updating onr-admin on windows is not supported; please download and replace manually")
@@ -262,6 +284,8 @@ func runUpdateOnrAdmin(ctx context.Context, releaseTag string, opts updateOption
 	return updateResult{}, nil
 }
 
+// runUpdateProviders downloads and applies updated provider .conf files from the release archive.
+// Returns applyHint=true when at least one file changed. ctx must be non-nil. out must be non-nil.
 func runUpdateProviders(ctx context.Context, releaseTag string, opts updateOptions, deps updateDeps, out io.Writer) (updateResult, error) {
 	source, err := resolveUpdateProvidersSource(opts)
 	if err != nil {
@@ -303,6 +327,9 @@ func runUpdateProviders(ctx context.Context, releaseTag string, opts updateOptio
 	return updateResult{applyHint: changed > 0}, nil
 }
 
+// updateProviderDirectorySource writes each provider file in files to source.EditablePath
+// (creating the directory if needed), skipping unchanged files.
+// Returns (changed, unchanged, error). nowFn must be non-nil.
 func updateProviderDirectorySource(source providersource.Info, names []string, files map[string][]byte, backup bool, nowFn func() time.Time) (int, int, error) {
 	if err := os.MkdirAll(source.EditablePath, 0o750); err != nil {
 		return 0, 0, err
@@ -324,6 +351,9 @@ func updateProviderDirectorySource(source providersource.Info, names []string, f
 	return changed, unchanged, nil
 }
 
+// updateMergedProviderSource upserts each provider block into the single merged file at
+// source.EditablePath. Validates the result before writing. Returns (changed, unchanged, error).
+// nowFn must be non-nil.
 func updateMergedProviderSource(source providersource.Info, names []string, files map[string][]byte, backup bool, nowFn func() time.Time) (int, int, error) {
 	// #nosec G304 -- editable provider source path is configured by the user.
 	currentBody, err := os.ReadFile(source.EditablePath)
@@ -369,6 +399,9 @@ func updateMergedProviderSource(source providersource.Info, names []string, file
 	return changed, unchanged, nil
 }
 
+// updateCompositeProviderSource applies provider updates to a composite source (a DSL file that
+// includes other files or directories). It validates changes in a temp copy before modifying the
+// real files. Returns (changed, unchanged, error). nowFn must be non-nil.
 func updateCompositeProviderSource(source providersource.Info, names []string, files map[string][]byte, backup bool, nowFn func() time.Time) (int, int, error) {
 	configRoot := sourceConfigRoot(source)
 	tmpRoot, err := os.MkdirTemp("", "onr-admin-update-providers-*")
@@ -438,6 +471,8 @@ func updateCompositeProviderSource(source providersource.Info, names []string, f
 	return changed, unchanged, nil
 }
 
+// validateMergedProviderSourceCandidate validates content as if it were written to
+// source.EditablePath by creating a temp copy of the config root and validating from there.
 func validateMergedProviderSourceCandidate(source providersource.Info, content string) error {
 	configRoot := sourceConfigRoot(source)
 	tmpRoot, err := os.MkdirTemp("", "onr-admin-update-providers-*")
@@ -457,6 +492,10 @@ func validateMergedProviderSourceCandidate(source providersource.Info, content s
 	return err
 }
 
+// applyProviderTargetContent writes content to target within source, using either block upsert
+// (when target is a composite source file) or direct file write. backedUp may be nil (no
+// deduplication). Returns (true, nil) when the file changed, (false, nil) when unchanged.
+// nowFn must be non-nil.
 func applyProviderTargetContent(source providersource.Info, target providersource.Target, providerName string, content []byte, backup bool, nowFn func() time.Time, backedUp map[string]struct{}) (bool, error) {
 	if source.SourceIsFile && target.Path == source.SourcePath {
 		// #nosec G304 -- source path is configured by the user.
@@ -495,6 +534,8 @@ func applyProviderTargetContent(source providersource.Info, target providersourc
 	return writeProviderFileIfChanged(target.Path, content, false, nowFn)
 }
 
+// backupOnce creates a timestamped backup of the file at path. When backedUp is non-nil,
+// it skips backup if path is already in the set, then records it. nowFn must be non-nil.
 func backupOnce(path string, backedUp map[string]struct{}, nowFn func() time.Time) error {
 	if backedUp == nil {
 		if _, err := backupFile(path, nowFn); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -512,6 +553,8 @@ func backupOnce(path string, backedUp map[string]struct{}, nowFn func() time.Tim
 	return nil
 }
 
+// sourceConfigRoot returns the directory containing the provider source: Dir(SourcePath)
+// when SourceIsFile, or SourcePath itself when it is a directory.
 func sourceConfigRoot(source providersource.Info) string {
 	if source.SourceIsFile {
 		return filepath.Dir(source.SourcePath)
@@ -519,6 +562,8 @@ func sourceConfigRoot(source providersource.Info) string {
 	return source.SourcePath
 }
 
+// copyDirectory recursively copies all files from src to dst, preserving permissions.
+// Symlinks are not supported (returns an error). Skips non-existent src without error.
 func copyDirectory(src, dst string) error {
 	if err := os.MkdirAll(dst, 0o750); err != nil {
 		return err
@@ -568,6 +613,9 @@ func copyDirectory(src, dst string) error {
 	})
 }
 
+// writeProviderFileIfChanged writes content to dst only when the existing file differs.
+// When backup is true a timestamped backup is created before overwriting an existing file.
+// Returns (true, nil) when changed, (false, nil) when unchanged. nowFn must be non-nil.
 func writeProviderFileIfChanged(dst string, content []byte, backup bool, nowFn func() time.Time) (bool, error) {
 	existing, err := os.ReadFile(dst)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -589,6 +637,8 @@ func writeProviderFileIfChanged(dst string, content []byte, backup bool, nowFn f
 	return true, nil
 }
 
+// printUpdateApplyHint prints a hint to reload the runtime using `onr -s reload`.
+// cfgPath is TrimSpace'd; falls back to "onr.yaml" when empty. out must be non-nil.
 func printUpdateApplyHint(out io.Writer, cfgPath string) {
 	cfg := strings.TrimSpace(cfgPath)
 	if cfg == "" {
@@ -603,6 +653,10 @@ type githubRelease struct {
 	Prerelease bool   `json:"prerelease"`
 }
 
+// resolveUpdateReleaseTag returns the release tag to use for the update.
+// When version is non-empty (TrimSpace'd) it is normalised and returned directly.
+// Otherwise the GitHub releases API for repo is queried and the latest stable runtime tag is returned.
+// ctx must be non-nil. client must be non-nil.
 func resolveUpdateReleaseTag(ctx context.Context, version string, repo string, client *http.Client) (string, error) {
 	normalizedRepo := strings.TrimSpace(repo)
 	if normalizedRepo == "" {
@@ -638,6 +692,9 @@ func resolveUpdateReleaseTag(ctx context.Context, version string, repo string, c
 	return "", errors.New("no stable runtime release tag found")
 }
 
+// normalizeRuntimeTag validates and normalises a user-supplied version string into a release tag.
+// Prepends "v" when missing, rejects empty strings and values containing "/".
+// version is TrimSpace'd internally.
 func normalizeRuntimeTag(version string) (string, error) {
 	v := strings.TrimSpace(version)
 	if v == "" {
@@ -655,6 +712,9 @@ func normalizeRuntimeTag(version string) (string, error) {
 	return v, nil
 }
 
+// isRuntimeTag reports whether tag looks like a valid runtime release tag:
+// starts with "v", has at least two characters, and contains no "/".
+// tag is TrimSpace'd internally.
 func isRuntimeTag(tag string) bool {
 	tag = strings.TrimSpace(tag)
 	if len(tag) < 2 || !strings.HasPrefix(tag, "v") {
@@ -666,6 +726,9 @@ func isRuntimeTag(tag string) bool {
 	return true
 }
 
+// runtimeBinaryAssetName returns the GitHub release asset filename for the runtime binary
+// archive matching releaseTag, goos (linux/darwin/windows), and goarch (amd64/arm64).
+// releaseTag must be a valid runtime tag (see isRuntimeTag).
 func runtimeBinaryAssetName(releaseTag string, goos string, goarch string) (string, error) {
 	tag := strings.TrimSpace(releaseTag)
 	if !isRuntimeTag(tag) {
@@ -687,6 +750,8 @@ func runtimeBinaryAssetName(releaseTag string, goos string, goarch string) (stri
 	return fmt.Sprintf("open-next-router_%s_%s_%s.%s", releasePlain, osPart, archPart, ext), nil
 }
 
+// runtimeArchiveArch converts a GOARCH value to the archive naming convention:
+// "amd64" → "x86_64", "arm64" → "arm64". Returns an error for unsupported values.
 func runtimeArchiveArch(goarch string) (string, error) {
 	switch strings.TrimSpace(goarch) {
 	case "amd64":
@@ -698,10 +763,14 @@ func runtimeArchiveArch(goarch string) (string, error) {
 	}
 }
 
+// providersConfigAssetName returns the GitHub release asset filename for the providers config archive.
+// releaseTag is TrimSpace'd internally.
 func providersConfigAssetName(releaseTag string) string {
 	return fmt.Sprintf("open-next-router_config_%s.tar.gz", strings.TrimSpace(releaseTag))
 }
 
+// resolveBinaryTargetPath returns flagPath (TrimSpace'd) when non-empty, otherwise
+// uses lookPath to resolve binaryName from $PATH. lookPath must be non-nil.
 func resolveBinaryTargetPath(flagPath string, binaryName string, lookPath func(file string) (string, error)) (string, error) {
 	p := strings.TrimSpace(flagPath)
 	if p != "" {
@@ -717,6 +786,8 @@ func resolveBinaryTargetPath(flagPath string, binaryName string, lookPath func(f
 	return resolved, nil
 }
 
+// resolveUpdateProvidersSource resolves the provider source from opts: uses --providers-dir when
+// non-empty, otherwise loads the config from opts.cfgPath and delegates to resolveProviderSourcePath.
 func resolveUpdateProvidersSource(opts updateOptions) (providersource.Info, error) {
 	override := strings.TrimSpace(opts.providersDir)
 	var cfg *config.Config
@@ -737,6 +808,9 @@ func resolveUpdateProvidersSource(opts updateOptions) (providersource.Info, erro
 	return providersource.Resolve(resolveProviderSourcePath(cfg, ""))
 }
 
+// fetchURL performs a GET request and returns the response body on HTTP 2xx.
+// Returns an error for non-2xx status codes including a snippet of the response body.
+// ctx and client must be non-nil. url must be a valid HTTP/HTTPS URL.
 func fetchURL(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -761,6 +835,9 @@ func fetchURL(ctx context.Context, client *http.Client, url string) ([]byte, err
 	return body, nil
 }
 
+// downloadFile downloads url and writes the response body to dst.
+// Returns an error for non-2xx status codes including a snippet of the response body.
+// ctx and client must be non-nil. dst must be a writable path.
 func downloadFile(ctx context.Context, client *http.Client, url string, dst string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -787,10 +864,16 @@ func downloadFile(ctx context.Context, client *http.Client, url string, dst stri
 	return f.Close()
 }
 
+// releaseAssetURL constructs the GitHub download URL for a release asset.
+// repo, releaseTag, and asset are TrimSpace'd internally.
 func releaseAssetURL(repo string, releaseTag string, asset string) string {
 	return fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", strings.TrimSpace(repo), strings.TrimSpace(releaseTag), strings.TrimSpace(asset))
 }
 
+// downloadReleaseAssetWithChecksum downloads assetName and checksums.txt for the release,
+// verifies the SHA-256 checksum, and returns the local asset path and a cleanup function
+// that removes the temp directory. The caller must call cleanup() regardless of error.
+// ctx and client must be non-nil.
 func downloadReleaseAssetWithChecksum(ctx context.Context, client *http.Client, repo string, releaseTag string, assetName string) (string, func(), error) {
 	normalizedRepo := strings.TrimSpace(repo)
 	if normalizedRepo == "" {
@@ -829,6 +912,8 @@ func downloadReleaseAssetWithChecksum(ctx context.Context, client *http.Client, 
 	return assetPath, cleanup, nil
 }
 
+// findChecksumEntry parses a checksums.txt file (SHA256SUMS format) and returns the hex
+// checksum for the line matching assetName. Returns an error when no matching entry is found.
 func findChecksumEntry(checksumsText string, assetName string) (string, error) {
 	for _, line := range strings.Split(checksumsText, "\n") {
 		line = strings.TrimSpace(line)
@@ -847,6 +932,8 @@ func findChecksumEntry(checksumsText string, assetName string) (string, error) {
 	return "", fmt.Errorf("checksum entry not found for %s", assetName)
 }
 
+// verifyFileSHA256 reads the file at path and verifies that its SHA-256 hex digest matches
+// expected (case-insensitive, TrimSpace'd). Returns an error on mismatch.
 func verifyFileSHA256(path string, expected string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -860,6 +947,8 @@ func verifyFileSHA256(path string, expected string) error {
 	return nil
 }
 
+// extractBinaryFromArchive extracts the binary named binaryName from the archive at archivePath.
+// Dispatches to zip or tar.gz extraction based on the archivePath extension.
 func extractBinaryFromArchive(archivePath string, binaryName string, goos string) ([]byte, error) {
 	if strings.HasSuffix(strings.ToLower(archivePath), ".zip") {
 		return extractBinaryFromZip(archivePath, binaryName, goos)
@@ -867,6 +956,9 @@ func extractBinaryFromArchive(archivePath string, binaryName string, goos string
 	return extractBinaryFromTarGz(archivePath, binaryName, goos)
 }
 
+// extractBinaryFromTarGz reads archivePath as a gzip-compressed tar archive and returns the
+// content of the entry matching binaryName (via isArchiveBinaryName). Returns an error when
+// the binary is not found.
 func extractBinaryFromTarGz(archivePath string, binaryName string, goos string) ([]byte, error) {
 	f, err := os.Open(archivePath)
 	if err != nil {
@@ -898,6 +990,8 @@ func extractBinaryFromTarGz(archivePath string, binaryName string, goos string) 
 	return nil, fmt.Errorf("binary %q not found in archive %s", binaryName, archivePath)
 }
 
+// extractBinaryFromZip reads archivePath as a zip archive and returns the content of the entry
+// matching binaryName (via isArchiveBinaryName). Returns an error when the binary is not found.
 func extractBinaryFromZip(archivePath string, binaryName string, goos string) ([]byte, error) {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
@@ -921,6 +1015,9 @@ func extractBinaryFromZip(archivePath string, binaryName string, goos string) ([
 	return nil, fmt.Errorf("binary %q not found in archive %s", binaryName, archivePath)
 }
 
+// isArchiveBinaryName reports whether baseName matches binaryName exactly,
+// or matches binaryName+".exe" when goos is "windows".
+// baseName and binaryName are TrimSpace'd internally.
 func isArchiveBinaryName(baseName string, binaryName string, goos string) bool {
 	name := strings.TrimSpace(baseName)
 	want := strings.TrimSpace(binaryName)
@@ -930,6 +1027,9 @@ func isArchiveBinaryName(baseName string, binaryName string, goos string) bool {
 	return goos == "windows" && name == want+".exe"
 }
 
+// writeBinaryAtomic writes body to dstPath atomically via a temp file rename, preserving
+// the existing file permission mode when the file already exists (default 0755).
+// dstPath is TrimSpace'd; returns an error when empty.
 func writeBinaryAtomic(dstPath string, body []byte, now time.Time) error {
 	target := strings.TrimSpace(dstPath)
 	if target == "" {
@@ -955,6 +1055,9 @@ func writeBinaryAtomic(dstPath string, body []byte, now time.Time) error {
 	return nil
 }
 
+// writeBinaryIfChanged writes body to dstPath only when the content differs from the existing file.
+// Returns (true, nil) when the file was written, (false, nil) when unchanged.
+// dstPath is TrimSpace'd; returns an error when empty. nowFn must be non-nil.
 func writeBinaryIfChanged(dstPath string, body []byte, nowFn func() time.Time) (bool, error) {
 	target := strings.TrimSpace(dstPath)
 	if target == "" {
@@ -973,6 +1076,9 @@ func writeBinaryIfChanged(dstPath string, body []byte, nowFn func() time.Time) (
 	return true, nil
 }
 
+// extractProviderFilesFromConfigArchive reads archivePath as a gzip-compressed tar archive and
+// returns a map of base filename → content for all entries under config/providers/ ending in ".conf".
+// Returns an error when no .conf files are found.
 func extractProviderFilesFromConfigArchive(archivePath string) (map[string][]byte, error) {
 	f, err := os.Open(archivePath)
 	if err != nil {
@@ -1017,6 +1123,8 @@ func extractProviderFilesFromConfigArchive(archivePath string) (map[string][]byt
 	return out, nil
 }
 
+// backupFile copies src to src.bak.<timestamp> and returns the backup path.
+// src is TrimSpace'd; returns an error when empty. nowFn must be non-nil.
 func backupFile(src string, nowFn func() time.Time) (string, error) {
 	target := strings.TrimSpace(src)
 	if target == "" {

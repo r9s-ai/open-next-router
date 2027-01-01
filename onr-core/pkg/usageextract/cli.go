@@ -99,6 +99,8 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// parseCLIOptions parses command-line args into cliOptions and validates mutual exclusion constraints.
+// stderr must be non-nil (flag error output target); args may be nil or empty.
 func parseCLIOptions(args []string, stderr io.Writer) (cliOptions, error) {
 	var opts cliOptions
 	fs := flag.NewFlagSet("onr-usage-extract", flag.ContinueOnError)
@@ -137,6 +139,8 @@ func parseCLIOptions(args []string, stderr io.Writer) (cliOptions, error) {
 	return opts, nil
 }
 
+// readModeInput returns the usage mode DSL content and its source path.
+// Exactly one of opts.usageModeDSL and opts.usageModeFile must be non-empty (enforced by parseCLIOptions).
 func readModeInput(opts cliOptions) (content string, path string, err error) {
 	if opts.usageModeDSL != "" {
 		return opts.usageModeDSL, "<usage-mode-dsl>", nil
@@ -148,6 +152,8 @@ func readModeInput(opts cliOptions) (content string, path string, err error) {
 	return string(b), opts.usageModeFile, nil
 }
 
+// readRequiredInput reads content from value (inline), path (file), or stdin in that priority order.
+// stdin must be non-nil; returns an error when all three sources are empty.
 func readRequiredInput(value, path, valueFlag, fileFlag string, stdin io.Reader) ([]byte, error) {
 	if value != "" {
 		return []byte(value), nil
@@ -169,6 +175,8 @@ func readRequiredInput(value, path, valueFlag, fileFlag string, stdin io.Reader)
 	return b, nil
 }
 
+// readOptionalInput reads content from value (inline) or path (file) when either is non-empty.
+// Returns nil, nil when both value and path are empty.
 func readOptionalInput(value, path, fileFlag string) ([]byte, error) {
 	if value != "" {
 		return []byte(value), nil
@@ -183,6 +191,8 @@ func readOptionalInput(value, path, fileFlag string) ([]byte, error) {
 	return b, nil
 }
 
+// parseJSONObject unmarshals body into a JSON object map; label is used in error messages.
+// body must be non-empty valid JSON (enforced by callers). Returns an error when body is not an object.
 func parseJSONObject(body []byte, label string) (map[string]any, error) {
 	var root map[string]any
 	if err := json.Unmarshal(body, &root); err != nil {
@@ -194,6 +204,9 @@ func parseJSONObject(body []byte, label string) (map[string]any, error) {
 	return root, nil
 }
 
+// extractFacts runs usage extraction against body using the provided config and meta.
+// meta and cfg must be non-nil; body may be empty (returns empty slice, nil).
+// When meta.IsStream is true body is treated as an SSE tail; otherwise as a JSON response.
 func extractFacts(meta *dslmeta.Meta, cfg *dslconfig.UsageExtractConfig, body []byte) ([]dslconfig.UsageFact, error) {
 	if meta.IsStream {
 		agg := dslconfig.NewStreamMetricsAggregator(meta, cfg, nil)

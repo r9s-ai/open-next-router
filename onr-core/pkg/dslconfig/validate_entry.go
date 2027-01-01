@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+// validateProviderBaseURL checks that routing.BaseURLExpr is a non-empty quoted
+// absolute URL string literal, unless the transport is "aws_sdk".
+// path and providerName are used only in error messages; they must be non-empty.
+// providerName must already be normalized (lowercase, TrimSpace'd).
 func validateProviderBaseURL(path, providerName string, routing ProviderRouting) error {
 	transport := strings.ToLower(strings.TrimSpace(routing.Transport))
 	if transport == "" {
@@ -172,6 +176,9 @@ func ValidateProvidersDir(providersDir string) (LoadResult, error) {
 	return LoadResult{LoadedProviders: loaded, Warnings: warnings}, nil
 }
 
+// ValidateProvidersPath validates either a directory (via ValidateProvidersDir)
+// or a single merged providers file (via ValidateProvidersFile).
+// path is TrimSpace'd internally; it must refer to an existing path.
 func ValidateProvidersPath(path string) (LoadResult, error) {
 	p := strings.TrimSpace(path)
 	if p == "" {

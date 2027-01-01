@@ -138,6 +138,9 @@ func FetchCatalog(ctx context.Context, client *http.Client, url string) (*FetchR
 	}, nil
 }
 
+// ResolveProviderID resolves an input provider name to its canonical catalog ID,
+// applying known aliases (e.g. "gemini" → "google"). input is lowercased and trimmed internally.
+// Returns the canonical ID and true when found; "", false otherwise.
 func (c Catalog) ResolveProviderID(input string) (string, bool) {
 	name := strings.ToLower(strings.TrimSpace(input))
 	if name == "" {
@@ -154,6 +157,10 @@ func (c Catalog) ResolveProviderID(input string) (string, bool) {
 	return "", false
 }
 
+// ExtractPrices returns the cost map for each requested model from the given provider.
+// providerInput is passed through ResolveProviderID (lowercased, trimmed internally).
+// modelInputs are trimmed; duplicates are removed. An empty modelInputs slice returns all models.
+// Returns the prices, the resolved canonical provider ID, and any error.
 func (c Catalog) ExtractPrices(providerInput string, modelInputs []string) ([]ModelPrice, string, error) {
 	providerID, ok := c.ResolveProviderID(providerInput)
 	if !ok {

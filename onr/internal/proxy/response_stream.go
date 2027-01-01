@@ -13,6 +13,10 @@ import (
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/usageestimate"
 )
 
+// handleStreamResponse streams the upstream SSE/chunked response to gc while tapping
+// it for usage metrics, then extracts usage/cost and performance metrics before returning.
+// c must be non-nil. gc must be non-nil. pf, m, and resp must be valid (from buildProxyCtx/doUpstreamRequest).
+// respDir may be nil. reqBody may be empty.
 func (c *Client) handleStreamResponse(
 	gc *gin.Context,
 	provider string,
@@ -111,12 +115,18 @@ func (c *Client) handleStreamResponse(
 	}, nil
 }
 
+// shouldTapRawSSEForMetrics reports whether SSE events should be tapped for metrics extraction.
+// Returns true when either usageCfg or finishCfg is non-nil (regardless of provider).
+// usageCfg and finishCfg may be nil.
 func shouldTapRawSSEForMetrics(usageCfg *dslconfig.UsageExtractConfig, finishCfg *dslconfig.FinishReasonExtractConfig) bool {
 	// Stream metrics should be tapped from upstream raw SSE before any response conversion.
 	// This is not anthropic-specific: any configured stream metrics extraction should use raw events.
 	return usageCfg != nil || finishCfg != nil
 }
 
+// streamPerfMetrics computes time-to-first-token (ms) and tokens-per-second from timing and usage.
+// start must be non-zero. firstWriteAt may be zero (returns 0, 0 when streaming has not yet started).
+// usage may be nil; TPS is computed only when "output_tokens" is a positive number.
 func streamPerfMetrics(start time.Time, firstWriteAt time.Time, usage map[string]any) (int64, float64) {
 	if start.IsZero() || firstWriteAt.IsZero() || firstWriteAt.Before(start) {
 		return 0, 0

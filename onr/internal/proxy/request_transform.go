@@ -13,6 +13,11 @@ import (
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/requesttransform"
 )
 
+// readRequestBody returns the raw request body, parsed JSON root, model name, and content type.
+// It first checks for a previously cached inspection result stored by the HTTP layer,
+// falling back to reading gc.Request.Body and parsing it.
+// gc must be non-nil with a non-nil Request. api is used verbatim for content-type allowance.
+// model is TrimSpace'd; contentType is used verbatim.
 func readRequestBody(gc *gin.Context, api string) (bodyBytes []byte, root map[string]any, model string, contentType string, err error) {
 	if cachedBody, ok := gc.Get("onr.request_body"); ok {
 		if bodyBytes, ok = cachedBody.([]byte); ok {

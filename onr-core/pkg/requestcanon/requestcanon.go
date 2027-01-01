@@ -29,6 +29,8 @@ type Snapshot struct {
 	FileFields []string
 }
 
+// AllowNonJSONRequestBodyAPI reports whether the given API accepts non-JSON request bodies
+// (e.g. multipart form data for file uploads). api is lowercased and trimmed internally.
 func AllowNonJSONRequestBodyAPI(api string) bool {
 	switch strings.ToLower(strings.TrimSpace(api)) {
 	case "images.edits", "audio.transcriptions", "audio.translations":
@@ -38,6 +40,10 @@ func AllowNonJSONRequestBodyAPI(api string) bool {
 	}
 }
 
+// Inspect parses a request body into a Snapshot.
+// body may be empty (returns a snapshot with nil Root). contentType is trimmed internally.
+// When opts.AllowNonJSON is true, non-JSON bodies without a JSON content type return a
+// snapshot without Root rather than an error.
 func Inspect(body []byte, contentType string, opts InspectOptions) (*Snapshot, error) {
 	snapshot := &Snapshot{
 		Body:        body,
@@ -80,6 +86,9 @@ func Inspect(body []byte, contentType string, opts InspectOptions) (*Snapshot, e
 	return snapshot, nil
 }
 
+// ParseRoot is a convenience wrapper around Inspect that returns only the parsed object root.
+// body may be empty (returns nil). contentType is trimmed internally.
+// Returns nil on any parse error or non-JSON body.
 func ParseRoot(body []byte, contentType string) map[string]any {
 	snapshot, err := Inspect(body, contentType, InspectOptions{AllowNonJSON: true})
 	if err != nil {
@@ -88,6 +97,8 @@ func ParseRoot(body []byte, contentType string) map[string]any {
 	return snapshot.Root
 }
 
+// RootFromMultipartForm converts the string fields of a parsed multipart form to a JSON object root.
+// form may be nil or have no string values (returns nil). File fields are ignored.
 func RootFromMultipartForm(form *multipart.Form) map[string]any {
 	if form == nil || len(form.Value) == 0 {
 		return nil
@@ -114,6 +125,8 @@ func RootFromMultipartForm(form *multipart.Form) map[string]any {
 	return root
 }
 
+// IsMultipartFormData reports whether contentType declares a multipart/form-data body.
+// contentType is trimmed internally; raw (untrimmed) value is accepted.
 func IsMultipartFormData(contentType string) bool {
 	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(contentType))
 	if err != nil {
@@ -122,6 +135,8 @@ func IsMultipartFormData(contentType string) bool {
 	return strings.EqualFold(mediaType, "multipart/form-data")
 }
 
+// DeclaresJSON reports whether contentType indicates a JSON payload.
+// contentType is trimmed internally; raw (untrimmed) value is accepted.
 func DeclaresJSON(contentType string) bool {
 	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(contentType))
 	if err == nil && strings.TrimSpace(mediaType) != "" {

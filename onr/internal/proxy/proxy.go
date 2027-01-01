@@ -2,6 +2,11 @@ package proxy
 
 import "github.com/gin-gonic/gin"
 
+// ProxyJSON builds a proxy context for the request, performs the upstream HTTP call,
+// and writes the response back to gc (streaming or buffered depending on the upstream response).
+// c must be non-nil with HTTP, Registry, and other required fields populated.
+// gc must be non-nil with a non-nil Request. provider and api must be non-empty.
+// key fields are TrimSpace'd internally; raw values are accepted.
 func (c *Client) ProxyJSON(
 	gc *gin.Context,
 	provider string,

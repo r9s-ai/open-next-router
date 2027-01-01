@@ -59,6 +59,12 @@ type Client struct {
 	once                    sync.Once
 }
 
+// New returns a non-nil client on success, including when billing is disabled.
+// A disabled client starts no worker. With billing enabled, BaseURL, ProjectID,
+// APIKey and ExtractorRuleSet must be non-blank. Supply normalized values
+// because the blank checks leave the original strings in cfg.
+// A nil ControlPlane selects file-backed state and an outbox under OutboxDir.
+// Otherwise Redis owns both and the caller must keep it open until Close returns.
 func New(cfg Config) (*Client, error) {
 	if !cfg.Enabled {
 		return &Client{cfg: cfg}, nil
@@ -135,16 +141,24 @@ func New(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-func (c *Client) Enabled() bool { return c != nil && c.cfg.Enabled }
+// Enabled reports whether billing is active. c must not be nil.
+func (c *Client) Enabled() bool { return c.cfg.Enabled }
 
+// BalanceEnabled reports whether balance enforcement is active. c must not be nil.
 func (c *Client) BalanceEnabled() bool {
-	return c != nil && c.cfg.Enabled && c.cfg.BalanceEnabled
+	return c.cfg.Enabled && c.cfg.BalanceEnabled
 }
 
+// CheckBalance reports whether the subject may proceed. c and ctx must be non-nil.
+// Disabled enforcement or a blank subject field allows the request. Otherwise
+// callers must trim both fields before use. Cache keys normalize the fields
+// but a cache miss forwards the supplied values to Meterry.
 func (c *Client) CheckBalance(ctx context.Context, subjectType, subjectID string) (bool, error) {
 	if !c.BalanceEnabled() || strings.TrimSpace(subjectType) == "" || strings.TrimSpace(subjectID) == "" {
 		return true, nil
 	}
+	// Only standalone clients have a local store. Redis clients check the
+	// shared subject state below so all workers see the same block.
 	if c.state != nil && c.state.isBlocked(subjectType, subjectID) {
 		return false, nil
 	}
@@ -195,6 +209,10 @@ func (c *Client) CheckBalance(ctx context.Context, subjectType, subjectID string
 	return call.allowed, call.err
 }
 
+// readBalanceWithSharedCache fetches the balance from the Meterry API,
+// coordinating with other nodes via Redis when a control plane is configured.
+// c and ctx must be non-nil. CheckBalance forwards the caller's trimmed,
+// non-empty subjectType and subjectID.
 func (c *Client) readBalanceWithSharedCache(ctx context.Context, subjectType, subjectID string) (bool, error) {
 	if c.cfg.ControlPlane == nil {
 		return c.fetchBalance(ctx, subjectType, subjectID)
@@ -219,6 +237,11 @@ func (c *Client) readBalanceWithSharedCache(ctx context.Context, subjectType, su
 	return c.fetchAndCacheBalance(ctx, subjectType, subjectID)
 }
 
+// waitForSharedBalance polls the shared Redis balance cache until it is
+// populated or the balance timeout elapses.
+// c and its ControlPlane must be non-nil. subjectType and subjectID must be trimmed.
+// Returns (allowed, true) when a fresh cache entry is found, or (false, false)
+// on timeout. ctx must be non-nil.
 func (c *Client) waitForSharedBalance(ctx context.Context, subjectType, subjectID string) (bool, bool) {
 	deadline := time.NewTimer(c.balanceTimeout)
 	poll := time.NewTicker(10 * time.Millisecond)
@@ -237,6 +260,9 @@ func (c *Client) waitForSharedBalance(ctx context.Context, subjectType, subjectI
 	}
 }
 
+// fetchAndCacheBalance calls fetchBalance and writes the result to the
+// shared Redis balance cache. c and its ControlPlane must be non-nil.
+// subjectType and subjectID must already be TrimSpace'd. ctx must be non-nil.
 func (c *Client) fetchAndCacheBalance(ctx context.Context, subjectType, subjectID string) (bool, error) {
 	allowed, err := c.fetchBalance(ctx, subjectType, subjectID)
 	if err != nil {
@@ -253,6 +279,10 @@ func (c *Client) fetchAndCacheBalance(ctx context.Context, subjectType, subjectI
 	return allowed, nil
 }
 
+// fetchBalance queries the Meterry SDK for the current wallet balance.
+// Returns true when the balance is positive (> 0). c must be a non-nil,
+// enabled client with an initialized SDK.
+// subjectType and subjectID must already be TrimSpace'd. ctx must be non-nil.
 func (c *Client) fetchBalance(ctx context.Context, subjectType, subjectID string) (bool, error) {
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.balanceTimeout)
 	defer cancel()
@@ -267,13 +297,23 @@ func (c *Client) fetchBalance(ctx context.Context, subjectType, subjectID string
 	return snapshot.Balance.Sign() > 0, nil
 }
 
+// ApplyWebhook updates the configured subject store and invalidates the local
+// balance cache. c must be non-nil. Disabled billing returns nil immediately.
+// Surrounding whitespace is trimmed. Use a lower-case eventType for both
+// stores because the file store matches event names exactly. Redis requires
+// a non-blank eventID and records it after the state and cache updates.
 func (c *Client) ApplyWebhook(eventID, eventType, subjectType, subjectID string) error {
-	if c == nil || !c.Enabled() {
+	if !c.Enabled() {
 		return nil
 	}
 	subjectType = strings.TrimSpace(subjectType)
 	subjectID = strings.TrimSpace(subjectID)
-	err := c.state.applyWebhook(strings.TrimSpace(eventID), strings.TrimSpace(eventType), subjectType, subjectID)
+	var err error
+	// New creates this store only in standalone mode. In Redis mode the
+	// shared state and webhook marker are written below.
+	if c.state != nil {
+		err = c.state.applyWebhook(strings.TrimSpace(eventID), strings.TrimSpace(eventType), subjectType, subjectID)
+	}
 	if err == nil {
 		c.invalidateBalance(subjectType, subjectID)
 		if c.cfg.ControlPlane != nil {
@@ -304,6 +344,9 @@ func (c *Client) ApplyWebhook(eventID, eventType, subjectType, subjectID string)
 	return err
 }
 
+// invalidateBalance removes the in-process balance cache entry for a subject.
+// subjectType and subjectID are expected to be already TrimSpace'd.
+// c must not be nil.
 func (c *Client) invalidateBalance(subjectType, subjectID string) {
 	key := subjectKey(subjectType, subjectID) + "/" + strings.TrimSpace(c.cfg.BalanceCurrency)
 	if key == "/"+strings.TrimSpace(c.cfg.BalanceCurrency) {
@@ -314,6 +357,9 @@ func (c *Client) invalidateBalance(subjectType, subjectID string) {
 	c.balanceMu.Unlock()
 }
 
+// Enqueue appends a billing event to the outbox for async delivery.
+// Returns nil when billing is disabled.
+// c must not be nil.
 func (c *Client) Enqueue(event Event) error {
 	if !c.Enabled() {
 		return nil
@@ -321,6 +367,9 @@ func (c *Client) Enqueue(event Event) error {
 	return c.outbox.append(event)
 }
 
+// Close stops the background worker and waits for it to exit.
+// Returns nil when billing is disabled.
+// c must not be nil.
 func (c *Client) Close() error {
 	if !c.Enabled() {
 		return nil
@@ -330,6 +379,9 @@ func (c *Client) Close() error {
 	return nil
 }
 
+// worker is the background goroutine that drains the outbox and sends events to Meterry.
+// It retries on failure using cfg.RetryInterval and exits when c.stop is closed.
+// c must not be nil.
 func (c *Client) worker() {
 	defer close(c.done)
 	for {
@@ -350,6 +402,8 @@ func (c *Client) worker() {
 	}
 }
 
+// send serializes event and submits it to the Meterry ingest API.
+// c must not be nil.
 func (c *Client) send(event Event) error {
 	rawJSON, err := json.Marshal(event.RawJSON)
 	if err != nil {
@@ -380,6 +434,9 @@ func (c *Client) send(event Event) error {
 	return err
 }
 
+// stringMetadata converts an arbitrary metadata map to map[string]string,
+// JSON-encoding non-string values. Keys that are empty or values that are nil
+// are skipped. in may be nil.
 func stringMetadata(in map[string]any) map[string]string {
 	if len(in) == 0 {
 		return nil

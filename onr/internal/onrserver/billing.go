@@ -12,6 +12,10 @@ import (
 	"github.com/r9s-ai/open-next-router/pkg/config"
 )
 
+// enqueueBillingEvent constructs and enqueues a Meterry billing event from the proxy result.
+// No-ops when cfg or sink is nil, sink is not enabled, c or res is nil, or no billable
+// subject ID can be resolved. cfg.Meterry.OnlyBillableSuccess skips non-2xx responses.
+// The nil checks allow callers to omit any of cfg, sink, c or res.
 func enqueueBillingEvent(cfg *config.Config, sink *meterry.Client, c *gin.Context, res *proxy.Result) {
 	if cfg == nil || sink == nil || !sink.Enabled() || c == nil || res == nil {
 		return
@@ -55,6 +59,10 @@ func enqueueBillingEvent(cfg *config.Config, sink *meterry.Client, c *gin.Contex
 	}
 }
 
+// enforceBillingBalance checks whether the authenticated subject has sufficient balance.
+// Returns true (allow) when enforcement is not configured, sink is disabled, or no subject ID is present.
+// Writes a 402 or 503 JSON error to c on failure and returns false.
+// cfg, sink, and c must be non-nil when enforcement is active; requestIDHeaderKey is used verbatim.
 func enforceBillingBalance(cfg *config.Config, sink *meterry.Client, c *gin.Context, requestIDHeaderKey string) bool {
 	if cfg == nil || sink == nil || !cfg.Meterry.BalanceEnforcement.Enabled || !sink.BalanceEnabled() || c == nil {
 		return true
@@ -64,6 +72,8 @@ func enforceBillingBalance(cfg *config.Config, sink *meterry.Client, c *gin.Cont
 		return true
 	}
 	subjectType := strings.TrimSpace(cfg.Meterry.SubjectType)
+	// CheckBalance forwards these values to Meterry on a cache miss.
+	// Normalize them here so the lookup and cache use the same identity.
 	allowed, err := sink.CheckBalance(requestContext(c), subjectType, subjectID)
 	if err != nil {
 		if strings.EqualFold(strings.TrimSpace(cfg.Meterry.BalanceEnforcement.FailureMode), "open") {
@@ -80,6 +90,8 @@ func enforceBillingBalance(cfg *config.Config, sink *meterry.Client, c *gin.Cont
 	return true
 }
 
+// requestContext returns the HTTP request context from c when available,
+// falling back to context.Background(). c may be nil.
 func requestContext(c *gin.Context) context.Context {
 	if c != nil && c.Request != nil {
 		return c.Request.Context()
@@ -87,6 +99,9 @@ func requestContext(c *gin.Context) context.Context {
 	return context.Background()
 }
 
+// pricingHints converts a cost map (from proxy.Result.Cost) into the Meterry pricing-hints format.
+// Keys "price_input", "price_output", "price_cache_read", and "price_cache_write" are used;
+// only positive numeric values are included. cost may be nil; returns nil when empty or no hints.
 func pricingHints(cost map[string]any) map[string]any {
 	if len(cost) == 0 {
 		return nil
@@ -119,6 +134,8 @@ func pricingHints(cost map[string]any) map[string]any {
 	return out
 }
 
+// numberPositive reports whether v is a numeric type with a positive (> 0) value.
+// Only int, int64, and float64 are recognized; all other types return false.
 func numberPositive(v any) bool {
 	switch n := v.(type) {
 	case int:
@@ -132,6 +149,7 @@ func numberPositive(v any) bool {
 	}
 }
 
+// numberOr returns v when it is a positive number, otherwise returns fallback.
 func numberOr(v any, fallback int) any {
 	if numberPositive(v) {
 		return v

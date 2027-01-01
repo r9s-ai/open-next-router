@@ -27,6 +27,8 @@ type EventDataHandlerChain struct {
 	handlers []EventDataHandler
 }
 
+// NewEventDataHandlerChain builds a chain of EventDataHandlers that are each called in order.
+// Individual handler elements may be nil (they are silently skipped during dispatch).
 func NewEventDataHandlerChain(handlers ...EventDataHandler) *EventDataHandlerChain {
 	chain := &EventDataHandlerChain{}
 	chain.handlers = append(chain.handlers, handlers...)
@@ -59,6 +61,8 @@ type DataHandlerChain struct {
 	handlers []DataHandler
 }
 
+// NewDataHandlerChain builds a chain of DataHandlers that are each called in order.
+// Individual handler elements may be nil (they are silently skipped during dispatch).
 func NewDataHandlerChain(handlers ...DataHandler) *DataHandlerChain {
 	chain := &DataHandlerChain{}
 	chain.handlers = append(chain.handlers, handlers...)
@@ -146,6 +150,7 @@ func NewTap(opt ...Option) *Tap {
 }
 
 // Write feeds raw SSE bytes into the tap.
+// t must not be nil.
 func (t *Tap) Write(p []byte) (int, error) {
 	if t == nil || len(p) == 0 {
 		return len(p), nil
@@ -163,6 +168,7 @@ func (t *Tap) Write(p []byte) (int, error) {
 }
 
 // ProcessLine feeds one logical SSE line into the tap.
+// t must not be nil.
 func (t *Tap) ProcessLine(line string) {
 	if t == nil {
 		return
@@ -171,6 +177,7 @@ func (t *Tap) ProcessLine(line string) {
 }
 
 // Finish flushes any buffered line/event state.
+// t must not be nil.
 func (t *Tap) Finish() {
 	if t == nil {
 		return

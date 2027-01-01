@@ -2,12 +2,16 @@ package proxy
 
 import "bytes"
 
+// limitedBuffer is a bytes.Buffer that stops accepting writes after limit bytes.
+// limit must be > 0 for any data to be retained; limit <= 0 discards all writes.
 type limitedBuffer struct {
 	buf       bytes.Buffer
 	limit     int
 	truncated bool
 }
 
+// Write appends up to limit bytes of p to the buffer, silently discarding the remainder.
+// Always returns (len(p), nil) to satisfy io.Writer. b must be non-nil.
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	if b.limit <= 0 {
 		return len(p), nil
@@ -29,12 +33,15 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 func (b *limitedBuffer) Bytes() []byte   { return b.buf.Bytes() }
 func (b *limitedBuffer) Truncated() bool { return b.truncated }
 
-// tailBuffer keeps the last N bytes written.
+// tailBuffer keeps the last limit bytes written, discarding earlier bytes as new ones arrive.
+// limit must be > 0 for any data to be retained; limit <= 0 discards all writes.
 type tailBuffer struct {
 	limit int
 	buf   []byte
 }
 
+// Write appends p to the tail buffer, evicting the oldest bytes when the buffer exceeds limit.
+// Always returns (len(p), nil) to satisfy io.Writer. b must be non-nil.
 func (b *tailBuffer) Write(p []byte) (int, error) {
 	if b.limit <= 0 {
 		return len(p), nil

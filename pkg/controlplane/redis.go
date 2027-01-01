@@ -17,6 +17,9 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// Config holds the connection and operational parameters for the Redis control-plane client.
+// Addr must be non-empty; KeyPrefix defaults to "onr" when empty; OperationTimeout defaults
+// to 500ms when <= 0; BillingMaxAttempts defaults to 10 when <= 0.
 type Config struct {
 	Addr                 string
 	Username             string
@@ -72,6 +75,10 @@ type StreamMessage struct {
 	Values map[string]string
 }
 
+// New returns a non-nil client with an initialized Redis handle on success.
+// cfg.Addr must be a Redis URL without surrounding whitespace. A blank or
+// invalid URL returns an error. New does not check connectivity. Use Ping
+// when startup requires a reachable server.
 func New(cfg Config) (*Client, error) {
 	if strings.TrimSpace(cfg.Addr) == "" {
 		return nil, errors.New("redis address is required")
@@ -113,29 +120,29 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
+// Close releases the Redis client created by New. c must be non-nil.
 func (c *Client) Close() error {
-	if c == nil || c.rdb == nil {
-		return nil
-	}
 	return c.rdb.Close()
 }
 
+// Ping checks Redis reachability within the configured operation timeout.
+// c must be a non-nil client from New and ctx must be non-nil.
 func (c *Client) Ping(ctx context.Context) error {
 	return c.withTimeout(ctx, func(ctx context.Context) error { return c.rdb.Ping(ctx).Err() })
 }
 
+// withTimeout calls fn synchronously with a child of ctx and cancels it on
+// return. c, ctx and fn must be non-nil. The earlier of the parent deadline
+// and the configured operation timeout bounds the child context.
 func (c *Client) withTimeout(ctx context.Context, fn func(context.Context) error) error {
-	if c == nil || c.rdb == nil {
-		return errors.New("redis client is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	callCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	return fn(callCtx)
 }
 
+// key builds a colon-separated Redis key from the client prefix and additional parts.
+// Each part is TrimSpace'd and stripped of leading/trailing colons. parts may be empty.
+// c must not be nil.
 func (c *Client) key(parts ...string) string {
 	values := []string{c.prefix}
 	for _, part := range parts {
@@ -153,12 +160,17 @@ func (c *Client) balanceKey(subjectType, subjectID, currency string) string {
 	return c.key("balance", subjectType, subjectID, currency)
 }
 
+// HashAccessKey computes the HMAC-SHA256 hash of secret using the client's hash secret.
+// secret is used verbatim (not TrimSpace'd). c must be non-nil.
 func (c *Client) HashAccessKey(secret string) string {
 	mac := hmac.New(sha256.New, c.hashSecret)
 	_, _ = mac.Write([]byte(secret))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+// LookupAccessKey looks up an active, non-expired access key by its raw secret.
+// secret is TrimSpace'd internally. Returns (nil, nil) when not found, inactive, or expired.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) LookupAccessKey(ctx context.Context, secret string) (*AccessKeyRecord, error) {
 	if strings.TrimSpace(secret) == "" {
 		return nil, nil
@@ -179,6 +191,9 @@ func (c *Client) LookupAccessKey(ctx context.Context, secret string) (*AccessKey
 	return c.GetAccessKey(ctx, name)
 }
 
+// GetAccessKey returns the active, non-expired access key record for name.
+// Returns (nil, nil) when the key is not found, revoked, or expired.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) GetAccessKey(ctx context.Context, name string) (*AccessKeyRecord, error) {
 	record, err := c.GetAccessKeyRecord(ctx, name)
 	if err != nil || record == nil {
@@ -192,6 +207,7 @@ func (c *Client) GetAccessKey(ctx context.Context, name string) (*AccessKeyRecor
 
 // GetAccessKeyRecord returns the complete record for administrative views,
 // including revoked and expired keys.
+// c must not be nil.
 func (c *Client) GetAccessKeyRecord(ctx context.Context, name string) (*AccessKeyRecord, error) {
 	var raw string
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -212,6 +228,8 @@ func (c *Client) GetAccessKeyRecord(ctx context.Context, name string) (*AccessKe
 	return &record, nil
 }
 
+// PutAccessKey upserts the access key record and updates the hash index atomically.
+// record.Name and record.SecretHash must be non-empty. ctx must be non-nil. c must be non-nil.
 func (c *Client) PutAccessKey(ctx context.Context, record AccessKeyRecord) error {
 	if strings.TrimSpace(record.Name) == "" || strings.TrimSpace(record.SecretHash) == "" {
 		return errors.New("access key name and secret hash are required")
@@ -235,6 +253,9 @@ func (c *Client) PutAccessKey(ctx context.Context, record AccessKeyRecord) error
 	})
 }
 
+// CreateAccessKey creates a new access key record only if neither the name nor the secret hash
+// already exists in Redis. Returns an error when the key already exists or the secret is duplicate.
+// record.Name and record.SecretHash must be non-empty. ctx must be non-nil. c must be non-nil.
 func (c *Client) CreateAccessKey(ctx context.Context, record AccessKeyRecord) error {
 	if strings.TrimSpace(record.Name) == "" || strings.TrimSpace(record.SecretHash) == "" {
 		return errors.New("access key name and secret hash are required")
@@ -279,6 +300,8 @@ return 1`
 	}
 }
 
+// RevokeAccessKey sets the access key status to "revoked" and bumps its version.
+// No-ops (returns nil) when the key does not exist. ctx must be non-nil. c must be non-nil.
 func (c *Client) RevokeAccessKey(ctx context.Context, name string) error {
 	record, err := c.GetAccessKeyRecord(ctx, name)
 	if err != nil || record == nil {
@@ -290,6 +313,7 @@ func (c *Client) RevokeAccessKey(ctx context.Context, name string) error {
 }
 
 // ListAccessKeyRecords returns all records for administrative views.
+// c must not be nil.
 func (c *Client) ListAccessKeyRecords(ctx context.Context) ([]AccessKeyRecord, error) {
 	var names map[string]string
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -313,6 +337,8 @@ func (c *Client) ListAccessKeyRecords(ctx context.Context) ([]AccessKeyRecord, e
 	return out, nil
 }
 
+// ListAccessKeys returns all active, non-expired access key records.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) ListAccessKeys(ctx context.Context) ([]AccessKeyRecord, error) {
 	var names map[string]string
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -336,6 +362,9 @@ func (c *Client) ListAccessKeys(ctx context.Context) ([]AccessKeyRecord, error) 
 	return out, nil
 }
 
+// RotateAccessKey generates a new secret for the named key, atomically updates the hash index,
+// and returns the new raw secret. Returns an error when the key is not found.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) RotateAccessKey(ctx context.Context, name string) (string, error) {
 	record, err := c.GetAccessKeyRecord(ctx, name)
 	if err != nil {
@@ -366,6 +395,9 @@ func (c *Client) RotateAccessKey(ctx context.Context, name string) (string, erro
 	return secret, err
 }
 
+// GetSubjectState returns the billing/block state for the given subject. Returns a zero-value
+// SubjectState (not blocked) when the key does not exist. ctx must be non-nil. c must be non-nil.
+// key trims whitespace and surrounding colons from subjectType and subjectID.
 func (c *Client) GetSubjectState(ctx context.Context, subjectType, subjectID string) (SubjectState, error) {
 	var raw string
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -383,6 +415,9 @@ func (c *Client) GetSubjectState(ctx context.Context, subjectType, subjectID str
 	return state, json.Unmarshal([]byte(raw), &state)
 }
 
+// SetSubjectState persists state for the given subject, overwriting any existing value.
+// UpdatedAt is set to time.Now().UTC() before writing. ctx must be non-nil. c must be non-nil.
+// key trims whitespace and surrounding colons from subjectType and subjectID.
 func (c *Client) SetSubjectState(ctx context.Context, subjectType, subjectID string, state SubjectState) error {
 	state.UpdatedAt = time.Now().UTC()
 	raw, err := json.Marshal(state)
@@ -394,6 +429,11 @@ func (c *Client) SetSubjectState(ctx context.Context, subjectType, subjectID str
 	})
 }
 
+// MarkWebhook atomically records a webhook event ID to prevent duplicate processing.
+// Returns (true, nil) if the event was newly marked; (false, nil) if it was already seen.
+// eventID is TrimSpace'd internally; returns an error when empty after trimming.
+// retention controls how long the deduplication key is kept; 0 means no expiry.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) MarkWebhook(ctx context.Context, eventID string, retention time.Duration) (bool, error) {
 	eventID = strings.TrimSpace(eventID)
 	if eventID == "" {
@@ -408,6 +448,10 @@ func (c *Client) MarkWebhook(ctx context.Context, eventID string, retention time
 	return marked, err
 }
 
+// GetBalanceCache retrieves a cached balance entry for the given subject and currency.
+// Returns (zero, false, nil) when the key does not exist.
+// The key normalizes subjectType, subjectID and currency as described by key.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) GetBalanceCache(ctx context.Context, subjectType, subjectID, currency string) (BalanceCacheValue, bool, error) {
 	var raw string
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -428,6 +472,9 @@ func (c *Client) GetBalanceCache(ctx context.Context, subjectType, subjectID, cu
 	return value, true, nil
 }
 
+// SetBalanceCache stores a balance cache entry for the given subject and currency with the specified TTL.
+// ttl=0 means no expiry. The key normalizes subjectType, subjectID and currency.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) SetBalanceCache(ctx context.Context, subjectType, subjectID, currency string, value BalanceCacheValue, ttl time.Duration) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -438,12 +485,19 @@ func (c *Client) SetBalanceCache(ctx context.Context, subjectType, subjectID, cu
 	})
 }
 
+// InvalidateBalanceCache removes the cached balance entry for the given subject and currency.
+// A no-op (nil error) when the key does not exist.
+// The key normalizes subjectType, subjectID and currency.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) InvalidateBalanceCache(ctx context.Context, subjectType, subjectID, currency string) error {
 	return c.withTimeout(ctx, func(ctx context.Context) error {
 		return c.rdb.Del(ctx, c.balanceKey(subjectType, subjectID, currency)).Err()
 	})
 }
 
+// EnqueueBillingEvent appends a billing event payload to the Redis Stream used for billing processing.
+// Returns the stream entry ID assigned by Redis. payload must be non-nil.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) EnqueueBillingEvent(ctx context.Context, payload []byte) (string, error) {
 	var id string
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -454,6 +508,9 @@ func (c *Client) EnqueueBillingEvent(ctx context.Context, payload []byte) (strin
 	return id, err
 }
 
+// EnsureBillingGroup creates the billing consumer group and the backing stream if they do not exist.
+// Idempotent: a BUSYGROUP error (group already exists) is silently ignored.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) EnsureBillingGroup(ctx context.Context) error {
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
 		return c.rdb.XGroupCreateMkStream(ctx, c.key(c.billingStream), c.billingGroup, "0").Err()
@@ -464,14 +521,26 @@ func (c *Client) EnsureBillingGroup(ctx context.Context) error {
 	return nil
 }
 
+// ReadBilling reads up to count new (un-delivered) billing messages from the stream using this
+// client's consumer group. A negative block omits BLOCK, zero requests an
+// indefinite wait, and a positive value sets the Redis wait time in whole
+// milliseconds. The call also uses withTimeout. Returns nil when Redis
+// reports no messages.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) ReadBilling(ctx context.Context, count int, block time.Duration) ([]StreamMessage, error) {
 	return c.readBilling(ctx, count, block, ">")
 }
 
+// ReadPendingBilling reads up to count already-delivered but un-acknowledged billing messages
+// for this consumer (PEL re-read). Returns nil when no pending messages exist.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) ReadPendingBilling(ctx context.Context, count int) ([]StreamMessage, error) {
 	return c.readBilling(ctx, count, 0, "0")
 }
 
+// readBilling is the shared implementation for ReadBilling and ReadPendingBilling.
+// id controls the XREADGROUP cursor: ">" reads new messages; "0" reads pending messages.
+// ctx must be non-nil. c must be non-nil. id must not be empty.
 func (c *Client) readBilling(ctx context.Context, count int, block time.Duration, id string) ([]StreamMessage, error) {
 	var messages []redis.XStream
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -498,27 +567,32 @@ func (c *Client) readBilling(ctx context.Context, count int, block time.Duration
 	return out, nil
 }
 
+// AckBilling acknowledges one or more billing stream messages by their Redis stream entry IDs,
+// removing them from the pending-entry list of this consumer group. ids must not be empty.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) AckBilling(ctx context.Context, ids ...string) error {
 	return c.withTimeout(ctx, func(ctx context.Context) error {
 		return c.rdb.XAck(ctx, c.key(c.billingStream), c.billingGroup, ids...).Err()
 	})
 }
 
+// BillingMaxAttempts returns the maximum number of delivery attempts before a billing event is
+// dead-lettered. Defaults to 10 when the configured value is <= 0. c must not be nil.
 func (c *Client) BillingMaxAttempts() int {
-	if c == nil || c.billingMaxAttempts <= 0 {
+	if c.billingMaxAttempts <= 0 {
 		return 10
 	}
 	return c.billingMaxAttempts
 }
 
 // BillingConsumerName returns the effective consumer name used by this client.
+// c must not be nil.
 func (c *Client) BillingConsumerName() string {
-	if c == nil {
-		return ""
-	}
 	return c.billingConsumer
 }
 
+// BillingStats returns the number of pending (unacknowledged) billing messages and the size of
+// the dead-letter stream. ctx must be non-nil. c must be non-nil.
 func (c *Client) BillingStats(ctx context.Context) (pending, deadLetter int64, err error) {
 	err = c.withTimeout(ctx, func(ctx context.Context) error {
 		summary, err := c.rdb.XPending(ctx, c.key(c.billingStream), c.billingGroup).Result()
@@ -534,6 +608,9 @@ func (c *Client) BillingStats(ctx context.Context) (pending, deadLetter int64, e
 	return pending, deadLetter, err
 }
 
+// AutoClaimBilling uses XAUTOCLAIM to transfer ownership of up to count billing messages that
+// have been idle for at least minIdle to this client's consumer, allowing recovery of stalled
+// entries. Returns nil when no messages qualify. ctx must be non-nil. c must be non-nil.
 func (c *Client) AutoClaimBilling(ctx context.Context, minIdle time.Duration, count int) ([]StreamMessage, error) {
 	var messages []redis.XMessage
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -555,6 +632,9 @@ func (c *Client) AutoClaimBilling(ctx context.Context, minIdle time.Duration, co
 	return out, nil
 }
 
+// IncrementBillingAttempt atomically increments the delivery-attempt counter for a billing
+// stream entry identified by streamID. Returns the new counter value.
+// streamID is used verbatim (not TrimSpace'd). ctx must be non-nil. c must be non-nil.
 func (c *Client) IncrementBillingAttempt(ctx context.Context, streamID string) (int64, error) {
 	var attempts int64
 	err := c.withTimeout(ctx, func(ctx context.Context) error {
@@ -565,6 +645,10 @@ func (c *Client) IncrementBillingAttempt(ctx context.Context, streamID string) (
 	return attempts, err
 }
 
+// DeadLetterBilling moves a billing event to the dead-letter stream in a single atomic pipeline.
+// It appends the payload to the dead-letter stream, acknowledges and removes the original stream
+// entry, and clears its attempt counter. streamID is used verbatim (not TrimSpace'd).
+// payload must be non-nil. ctx must be non-nil. c must be non-nil.
 func (c *Client) DeadLetterBilling(ctx context.Context, streamID string, payload []byte) error {
 	return c.withTimeout(ctx, func(ctx context.Context) error {
 		pipe := c.rdb.TxPipeline()
@@ -577,6 +661,13 @@ func (c *Client) DeadLetterBilling(ctx context.Context, streamID string, payload
 	})
 }
 
+// AcquireBalanceRefreshLock attempts to acquire a distributed lock for a balance-refresh operation
+// using a SetNX on a key derived from subjectType, subjectID, and currency.
+// Returns (true, nil) when the lock is acquired; (false, nil) when it is already held.
+// A blank token returns an error. Redis stores the original token verbatim,
+// so ReleaseBalanceRefreshLock must receive the same string.
+// ttl controls how long the lock is held before automatic release; 0 means no expiry.
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) AcquireBalanceRefreshLock(ctx context.Context, subjectType, subjectID, currency, token string, ttl time.Duration) (bool, error) {
 	if strings.TrimSpace(token) == "" {
 		return false, errors.New("balance refresh lock token is required")
@@ -590,6 +681,10 @@ func (c *Client) AcquireBalanceRefreshLock(ctx context.Context, subjectType, sub
 	return acquired, err
 }
 
+// ReleaseBalanceRefreshLock releases the distributed balance-refresh lock only when its value
+// matches token (compare-and-delete via a Lua script), preventing accidental release by a
+// different holder. token is used verbatim (not TrimSpace'd).
+// ctx must be non-nil. c must be non-nil.
 func (c *Client) ReleaseBalanceRefreshLock(ctx context.Context, subjectType, subjectID, currency, token string) error {
 	const releaseScript = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`
 	return c.withTimeout(ctx, func(ctx context.Context) error {
@@ -597,6 +692,9 @@ func (c *Client) ReleaseBalanceRefreshLock(ctx context.Context, subjectType, sub
 	})
 }
 
+// NewAccessKeySecret generates a cryptographically random access-key secret string prefixed
+// with "ak_". The secret is 32 bytes of random data encoded with base64 RawURL encoding.
+// Returns an error only when the system random source fails.
 func NewAccessKeySecret() (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {

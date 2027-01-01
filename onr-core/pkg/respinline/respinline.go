@@ -106,6 +106,7 @@ func Apply(
 }
 
 // gateAllows reports whether the rule's when_request condition is satisfied.
+// requestRoot may be nil (returns false when WhenRequestPath is set, true otherwise); rule must be non-nil.
 func gateAllows(requestRoot map[string]any, rule *dslconfig.RespInlineURLRule) bool {
 	path := strings.TrimSpace(rule.WhenRequestPath)
 	if path == "" {
@@ -129,6 +130,7 @@ type target struct {
 // collectTargets resolves the rule path to the objects and field names holding
 // URLs. It supports the "$.a[*].b" shape the rule is written against; anything
 // else yields nothing rather than guessing.
+// root may be nil or empty (returns nil); path is trimmed internally.
 func collectTargets(root map[string]any, path string) []target {
 	arrayPath, field, ok := splitTrailingField(path)
 	if !ok {
@@ -154,6 +156,7 @@ func collectTargets(root map[string]any, path string) []target {
 }
 
 // splitTrailingField splits "$.data[*].url" into "$.data[*]" and "url".
+// path is trimmed internally; returns ("", "", false) for empty, dotless, or malformed paths.
 func splitTrailingField(path string) (string, string, bool) {
 	trimmed := strings.TrimSpace(path)
 	idx := strings.LastIndex(trimmed, ".")
@@ -168,6 +171,9 @@ func splitTrailingField(path string) (string, string, bool) {
 }
 
 // fetchBase64 downloads one URL and returns its base64 content.
+// ctx must be non-nil; doer must be non-nil; rawURL must be a valid http/https URL.
+// rule must be non-nil; rule.TimeoutMS <= 0 means no fetch-level timeout.
+// rule.MaxBytes <= 0 falls back to respInlineDefaultMaxBytes.
 func fetchBase64(ctx context.Context, doer httpclient.HTTPDoer, rawURL string, rule *dslconfig.RespInlineURLRule) (string, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
@@ -219,14 +225,16 @@ func fetchBase64(ctx context.Context, doer httpclient.HTTPDoer, rawURL string, r
 const respInlineDefaultMaxBytes = 10 << 20
 
 // durationMS converts milliseconds to a time.Duration.
+// ms may be any integer; negative values produce a negative duration.
 func durationMS(ms int) time.Duration {
 	return time.Duration(ms) * time.Millisecond
 }
 
-// doFetch isolates the caller's HTTP client. A caller can hand over a nil
-// *http.Client held in a non-nil interface, which the nil check in Apply cannot
-// see; the resulting panic would happen on a fetch goroutine and take the
-// process down rather than degrading to the URL the rule promises to keep.
+// doFetch isolates the caller's HTTP client and recovers from panics. A caller
+// can hand over a nil *http.Client held in a non-nil interface, which the nil
+// check in Apply cannot see; the resulting panic would happen on a fetch goroutine
+// and take the process down rather than degrading to the URL the rule promises to keep.
+// doer and req must be non-nil.
 func doFetch(doer httpclient.HTTPDoer, req *http.Request) (resp *http.Response, err error) {
 	defer func() {
 		if r := recover(); r != nil {

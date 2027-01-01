@@ -15,6 +15,11 @@ import (
 	"github.com/r9s-ai/open-next-router/pkg/config"
 )
 
+// makeGeminiHandler returns a Gin handler for the native Gemini API endpoint.
+// It parses the {model}:{action} path, resolves the API variant, enforces billing,
+// selects a provider, proxies the request, and enqueues a billing event.
+// cfg, st, and pclient must be non-nil. requestIDHeaderKey is resolved internally.
+// billing may be nil (billing is skipped).
 func makeGeminiHandler(cfg *config.Config, st *state, pclient *proxy.Client, requestIDHeaderKey string, billing *meterry.Client) gin.HandlerFunc {
 	requestIDHeaderKey = requestid.ResolveHeaderKey(requestIDHeaderKey)
 	return func(c *gin.Context) {
@@ -139,6 +144,10 @@ func makeGeminiHandler(cfg *config.Config, st *state, pclient *proxy.Client, req
 	}
 }
 
+// parseGeminiModelAction splits a Gemini route path parameter into model and action components.
+// pathParam is TrimSpace'd and the leading "/" is stripped internally; raw values are accepted.
+// Expected format: "{model}:{action}" (e.g. "gemini-2.0-flash:generateContent").
+// Returns an error when the path is empty or does not contain ":".
 func parseGeminiModelAction(pathParam string) (model string, action string, err error) {
 	p := strings.TrimSpace(pathParam)
 	p = strings.TrimPrefix(p, "/")
@@ -158,6 +167,9 @@ func parseGeminiModelAction(pathParam string) (model string, action string, err 
 	return model, action, nil
 }
 
+// geminiAPIFromAction maps a Gemini action string to the internal API identifier and stream flag.
+// action is TrimSpace'd and lowercased internally; raw values are accepted.
+// Returns ok=false for unrecognized actions.
 func geminiAPIFromAction(action string) (api string, stream bool, ok bool) {
 	a := strings.ToLower(strings.TrimSpace(action))
 	switch {

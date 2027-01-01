@@ -27,10 +27,15 @@ type deltaTextEnvelope struct {
 	} `json:"choices"`
 }
 
+// NormalizeAPI lowercases and trims api for case-insensitive comparison.
+// api may be empty (returns "").
 func NormalizeAPI(api string) string {
 	return strings.ToLower(strings.TrimSpace(api))
 }
 
+// ExtractDeltaText extracts visible delta text from one SSE data payload.
+// api is normalized internally; accepted values: "chat.completions", "responses", "claude.messages".
+// payload may be empty or "[DONE]" (returns ""). Returns "" for unrecognized api values.
 func ExtractDeltaText(api string, payload []byte) string {
 	payload = bytes.TrimSpace(payload)
 	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
@@ -49,6 +54,10 @@ func ExtractDeltaText(api string, payload []byte) string {
 	}
 }
 
+// ExtractFromSSE extracts concatenated delta text from a raw SSE byte slice.
+// api is normalized internally (same accepted values as ExtractDeltaText).
+// sse may be empty (returns ""). limit <= 0 means no truncation; positive limit
+// takes the last limit bytes of sse before parsing.
 func ExtractFromSSE(api string, sse []byte, limit int) string {
 	sse = clampBytes(sse, limit)
 	if len(bytes.TrimSpace(sse)) == 0 {

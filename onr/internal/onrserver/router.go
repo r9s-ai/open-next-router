@@ -161,6 +161,10 @@ func NewRouter(
 	return r
 }
 
+// requestIDMiddleware returns a Gin middleware that reads the request ID from headerKey,
+// generating one via requestid.Gen() when absent, then stores it in both the response
+// header and the Gin context under the same key. headerKey must be non-empty and
+// pre-resolved via requestid.ResolveHeaderKey.
 func requestIDMiddleware(headerKey string) gin.HandlerFunc {
 	headerKey = requestid.ResolveHeaderKey(headerKey)
 	return func(c *gin.Context) {
@@ -174,6 +178,10 @@ func requestIDMiddleware(headerKey string) gin.HandlerFunc {
 	}
 }
 
+// trafficDumpMiddleware returns a Gin middleware that captures the full request/response
+// traffic dump to disk using trafficdump.StartWithHeaderKey. Dump failures are logged but
+// never abort the request. cfg must be non-nil with TrafficDump.Enabled = true.
+// requestIDHeaderKey must be pre-resolved via requestid.ResolveHeaderKey.
 func trafficDumpMiddleware(cfg *config.Config, requestIDHeaderKey string) gin.HandlerFunc {
 	requestIDHeaderKey = requestid.ResolveHeaderKey(requestIDHeaderKey)
 	tdcfg := trafficdump.Config{

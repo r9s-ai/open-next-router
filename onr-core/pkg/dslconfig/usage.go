@@ -47,6 +47,7 @@ const (
 // optional=false so pipe-separated names (e.g. "message_delta|message_stop") are
 // interpreted consistently with the runtime matcher.
 // hasConfiguredEventName requires a valid UsageExtractConfig receiver.
+// cfg must not be nil.
 func (cfg *UsageExtractConfig) hasConfiguredEventName(candidate string) bool {
 	for _, root := range cfg.usageRoots {
 		if root.Event != "" && matchesUsageEvent(candidate, root.Event, false) {
@@ -115,6 +116,7 @@ func (p *ProviderUsage) selectMatchIndex(api string, stream bool) int {
 
 // prepareSelectedUsage runs after mode resolution and validation, before the
 // provider is published. Selected configs and their compiled rules are read-only.
+// p must not be nil.
 func (p *ProviderUsage) prepareSelectedUsage() {
 	p.selected = make([]UsageExtractConfig, len(p.Matches)+1)
 	p.selected[0] = withCompiledUsage(p.Defaults)

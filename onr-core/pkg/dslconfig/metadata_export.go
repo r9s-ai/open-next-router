@@ -9,6 +9,12 @@ import (
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/dslmetadata"
 )
 
+// ExportProviderMetadata converts a fully-validated ProviderFile into the
+// canonical dslmetadata.ProviderConfig representation used by admin and
+// other consumers.
+// p must be a ProviderFile that has already passed ValidateProviderFile or
+// equivalent validation; the Name and Path fields must be non-empty.
+// The returned config is normalized via dslmetadata.NormalizeProviderConfig.
 func ExportProviderMetadata(p ProviderFile) dslmetadata.ProviderConfig {
 	cfg := dslmetadata.ProviderConfig{
 		Metadata: exportProviderMetadata(p.Metadata),
@@ -25,6 +31,8 @@ func ExportProviderMetadata(p ProviderFile) dslmetadata.ProviderConfig {
 	return dslmetadata.NormalizeProviderConfig(cfg)
 }
 
+// exportProviderUpstream extracts upstream transport metadata from routing.
+// Returns nil when no transport is configured.
 func exportProviderUpstream(routing ProviderRouting) *dslmetadata.ProviderUpstream {
 	transport := strings.ToLower(strings.TrimSpace(routing.Transport))
 	if transport == "" {
@@ -35,6 +43,8 @@ func exportProviderUpstream(routing ProviderRouting) *dslmetadata.ProviderUpstre
 	}
 }
 
+// exportProviderMetadata converts ProviderMetadata to its dslmetadata representation.
+// Returns nil when both ProviderFamily and SignalProfile are empty after normalization.
 func exportProviderMetadata(metadata ProviderMetadata) *dslmetadata.ProviderMetadata {
 	providerFamily := strings.ToLower(strings.TrimSpace(metadata.ProviderFamily))
 	signalProfile := strings.ToLower(strings.TrimSpace(metadata.SignalProfile))
@@ -47,6 +57,9 @@ func exportProviderMetadata(metadata ProviderMetadata) *dslmetadata.ProviderMeta
 	}
 }
 
+// exportProviderRoutes converts the routing match rules to dslmetadata routes.
+// Routes where API is empty or the path expression cannot be rendered as a
+// static template are silently dropped.
 func exportProviderRoutes(routing ProviderRouting) []dslmetadata.ProviderRoute {
 	if len(routing.Matches) == 0 {
 		return nil
@@ -75,6 +88,9 @@ func exportProviderRoutes(routing ProviderRouting) []dslmetadata.ProviderRoute {
 	return out
 }
 
+// exportProviderRequest converts ProviderRequestTransform to its dslmetadata
+// representation and normalizes the result.
+// Returns nil when the normalized config has no rules.
 func exportProviderRequest(request ProviderRequestTransform) *dslmetadata.ProviderRequest {
 	out := &dslmetadata.ProviderRequest{
 		Defaults: exportRequestTransform(request.Defaults),
@@ -266,6 +282,10 @@ func exportProviderModels(models ProviderModels) *dslmetadata.ProviderModels {
 	return out
 }
 
+// exportProviderAuth extracts auth metadata from the first auth phase that
+// declares a recognizable auth pattern (bearer key, header key, or OAuth bearer).
+// Checks defaults first, then match phases in order.
+// Returns nil when no recognizable auth is found.
 func exportProviderAuth(headers ProviderHeaders) *dslmetadata.ProviderAuth {
 	if auth := exportAuthFromPhase(headers.Defaults); auth != nil {
 		return auth
@@ -337,6 +357,12 @@ func exportHeaderOps(in []HeaderOp) []dslmetadata.HeaderOp {
 	return out
 }
 
+// exportRouteTemplate converts a DSL path expression and query pairs into a
+// static route template string (e.g. "/v1/models/{model}?key={channel.key}").
+// pathExpr must start with "/" after expression rendering; otherwise returns "", false.
+// queryPairs may be nil or empty.
+// Returns "", false when pathExpr cannot be rendered as a static template or
+// when any query value expression contains unresolvable variables.
 func exportRouteTemplate(pathExpr string, queryPairs map[string]string) (string, bool) {
 	path, ok := exportExprTemplate(pathExpr)
 	if !ok || path == "" || !strings.HasPrefix(path, "/") {
@@ -367,6 +393,11 @@ func exportRouteTemplate(pathExpr string, queryPairs map[string]string) (string,
 	return path, true
 }
 
+// exportExprTemplate converts a single DSL expression to a static route
+// template fragment.  Returns "", false when the expression contains runtime
+// $-variables that cannot be rendered as a placeholder (e.g. $channel.key,
+// $oauth.access_token).
+// expr is TrimSpace'd internally.
 func exportExprTemplate(expr string) (string, bool) {
 	raw := strings.TrimSpace(expr)
 	if raw == "" {
@@ -446,6 +477,9 @@ func exportTemplatePlaceholders(tmpl string) string {
 	return out
 }
 
+// exportAuthExprValue unquotes a DSL string expression for use in auth metadata.
+// expr is TrimSpace'd; returns "" when empty.
+// Quoted strings are unquoted; unquoted values are returned as-is.
 func exportAuthExprValue(expr string) string {
 	value := strings.TrimSpace(expr)
 	if value == "" {
@@ -459,6 +493,8 @@ func exportAuthExprValue(expr string) string {
 	return value
 }
 
+// exportHeaderName returns the static header name from a DSL name expression.
+// Delegates to exportAuthExprValue; expr is TrimSpace'd internally.
 func exportHeaderName(expr string) string {
 	return exportAuthExprValue(expr)
 }

@@ -32,18 +32,21 @@ func newStreamDumpState(gc *gin.Context) *streamDumpState {
 }
 
 // SetUpstream requires a valid streamDumpState receiver.
+// d must not be nil.
 func (d *streamDumpState) SetUpstream(buf []byte, truncated bool) {
 	d.upBuf = buf
 	d.upTr = truncated
 }
 
 // SetProxy requires a valid streamDumpState receiver.
+// d must not be nil.
 func (d *streamDumpState) SetProxy(buf []byte, truncated bool) {
 	d.prBuf = buf
 	d.prTr = truncated
 }
 
 // SetStreamResult requires a valid streamDumpState receiver.
+// d must not be nil.
 func (d *streamDumpState) SetStreamResult(bytesCopied int64, err error, ignoredClientDisconnect bool) {
 	d.streamBytes = bytesCopied
 	if err != nil {
@@ -53,6 +56,7 @@ func (d *streamDumpState) SetStreamResult(bytesCopied int64, err error, ignoredC
 }
 
 // Append requires a valid streamDumpState receiver.
+// d must not be nil.
 func (d *streamDumpState) Append(gc *gin.Context, resp *http.Response) {
 	if !d.enabled || d.appended {
 		return

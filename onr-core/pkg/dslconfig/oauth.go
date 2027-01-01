@@ -79,6 +79,7 @@ type ResolvedOAuthConfig struct {
 }
 
 // IsEmpty requires a valid OAuthConfig receiver.
+// c must not be nil.
 func (c *OAuthConfig) IsEmpty() bool {
 	return strings.TrimSpace(c.Mode) == "" &&
 		strings.TrimSpace(c.TokenURLExpr) == "" &&
@@ -99,6 +100,7 @@ func (c *OAuthConfig) IsEmpty() bool {
 }
 
 // Merge requires a valid OAuthConfig receiver.
+// c must not be nil.
 func (c *OAuthConfig) Merge(override OAuthConfig) OAuthConfig {
 	out := *c
 	if strings.TrimSpace(override.Mode) != "" {
@@ -156,6 +158,7 @@ func (c *OAuthConfig) Merge(override OAuthConfig) OAuthConfig {
 }
 
 // Resolve requires a valid OAuthConfig receiver.
+// c must not be nil.
 func (c *OAuthConfig) Resolve(meta *dslmeta.Meta) (*ResolvedOAuthConfig, bool) {
 	mode := strings.ToLower(strings.TrimSpace(c.Mode))
 	if mode == "" {
@@ -237,6 +240,7 @@ func (c *OAuthConfig) Resolve(meta *dslmeta.Meta) (*ResolvedOAuthConfig, bool) {
 }
 
 // CacheIdentity requires a resolved OAuth config produced by Resolve.
+// r must not be nil.
 func (r *ResolvedOAuthConfig) CacheIdentity() string {
 	keys := make([]string, 0, len(r.Form))
 	for k := range r.Form {

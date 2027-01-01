@@ -29,6 +29,8 @@ type Config struct {
 	APIs []string `yaml:"apis"`
 }
 
+// ApplyDefaults fills zero-value fields in cfg with safe defaults.
+// cfg may be nil (no-op). Idempotent for fields already set to non-zero values.
 func ApplyDefaults(cfg *Config) {
 	if cfg == nil {
 		return
@@ -66,6 +68,9 @@ func ApplyDefaults(cfg *Config) {
 	}
 }
 
+// Validate checks that cfg fields are within acceptable bounds.
+// cfg may be nil (returns nil). Strategy must be empty or "heuristic".
+// MaxRequestBytes, MaxResponseBytes, MaxStreamCollectBytes must be non-negative.
 func Validate(cfg *Config) error {
 	if cfg == nil {
 		return nil

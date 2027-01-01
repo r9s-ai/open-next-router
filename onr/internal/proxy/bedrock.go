@@ -26,6 +26,9 @@ import (
 	"github.com/r9s-ai/open-next-router/onr-core/pkg/trafficdump"
 )
 
+// doBedrockRuntimeRequest dispatches a Bedrock request to the correct operation handler
+// (invoke, invoke-with-response-stream, or http-passthrough) based on the URL path.
+// gc must be non-nil with a non-nil Request. pf and m must be non-nil. reqBody may be empty.
 func (c *Client) doBedrockRuntimeRequest(gc *gin.Context, provider string, pf *dslconfig.ProviderFile, m *dslmeta.Meta, reqBody []byte) (*http.Response, context.CancelFunc, error) {
 	operation, err := bedrockRuntimeTarget(m.RequestURLPath)
 	if err != nil {
@@ -43,6 +46,9 @@ func (c *Client) doBedrockRuntimeRequest(gc *gin.Context, provider string, pf *d
 	}
 }
 
+// doBedrockHTTPPassthrough performs an AWS SigV4-signed HTTP POST to the Bedrock endpoint
+// for operations that do not use the invoke/invoke-with-response-stream SDK path.
+// gc, m must be non-nil. pf may be nil (header rules are skipped). reqBody may be empty.
 func (c *Client) doBedrockHTTPPassthrough(gc *gin.Context, provider string, pf *dslconfig.ProviderFile, m *dslmeta.Meta, reqBody []byte) (*http.Response, context.CancelFunc, error) {
 	reqCtx, cancel := context.WithTimeout(gc.Request.Context(), c.WriteTimeout)
 	httpc, err := c.httpClientForProvider(provider)
@@ -87,6 +93,8 @@ func (c *Client) doBedrockHTTPPassthrough(gc *gin.Context, provider string, pf *
 	return resp, cancel, nil
 }
 
+// doBedrockInvokeModel sends a synchronous InvokeModel request to the Bedrock runtime.
+// gc must be non-nil with a non-nil Request. m must be non-nil. reqBody may be empty.
 func (c *Client) doBedrockInvokeModel(gc *gin.Context, provider string, m *dslmeta.Meta, reqBody []byte) (*http.Response, context.CancelFunc, error) {
 	reqCtx, cancel := context.WithTimeout(gc.Request.Context(), c.WriteTimeout)
 	req, err := c.newBedrockRuntimeHTTPRequest(reqCtx, m, reqBody)
@@ -113,6 +121,9 @@ func (c *Client) doBedrockInvokeModel(gc *gin.Context, provider string, m *dslme
 	return resp, cancel, nil
 }
 
+// doBedrockInvokeModelStream sends a streaming InvokeModelWithResponseStream request and
+// transcodes the AWS event-stream response body into SSE (text/event-stream) via a pipe.
+// gc must be non-nil with a non-nil Request. m must be non-nil. reqBody may be empty.
 func (c *Client) doBedrockInvokeModelStream(gc *gin.Context, provider string, m *dslmeta.Meta, reqBody []byte) (*http.Response, context.CancelFunc, error) {
 	reqCtx, cancel := context.WithTimeout(gc.Request.Context(), c.WriteTimeout)
 	req, err := c.newBedrockRuntimeHTTPRequest(reqCtx, m, reqBody)
@@ -160,6 +171,9 @@ func (c *Client) doBedrockInvokeModelStream(gc *gin.Context, provider string, m 
 	return resp, cancel, nil
 }
 
+// newBedrockRuntimeHTTPRequest builds an AWS SigV4-signed HTTP POST to the Bedrock runtime URL.
+// ctx must be non-nil. m must be non-nil with valid AWSRegion, AWSAccessKeyID, and AWSSecretAccessKey.
+// body may be empty.
 func (c *Client) newBedrockRuntimeHTTPRequest(ctx context.Context, m *dslmeta.Meta, body []byte) (*http.Request, error) {
 	baseURL, err := bedrockRuntimeBaseURL(m)
 	if err != nil {
@@ -175,6 +189,9 @@ func (c *Client) newBedrockRuntimeHTTPRequest(ctx context.Context, m *dslmeta.Me
 	return req, nil
 }
 
+// writeBedrockEventStreamAsSSE decodes AWS event-stream frames from r and writes them as
+// SSE lines to w, terminated with a "data: [DONE]\n\n" sentinel.
+// w and r must be non-nil. Returns the first error encountered.
 func writeBedrockEventStreamAsSSE(w io.Writer, r io.Reader) error {
 	decoder := eventstream.NewDecoder()
 	var payloadBuf []byte
@@ -201,6 +218,9 @@ func writeBedrockEventStreamAsSSE(w io.Writer, r io.Reader) error {
 	}
 }
 
+// bedrockEventStreamChunkBytes extracts the raw chunk payload from a Bedrock event-stream message.
+// Returns (nil, nil) for non-chunk events that should be silently skipped.
+// Returns an error for error/exception message types or unrecognized message types.
 func bedrockEventStreamChunkBytes(msg eventstream.Message) ([]byte, error) {
 	messageType := msg.Headers.Get(eventstreamapi.MessageTypeHeader)
 	if messageType == nil {
@@ -244,6 +264,8 @@ func bedrockEventStreamChunkBytes(msg eventstream.Message) ([]byte, error) {
 	}
 }
 
+// bedrockEventStreamHeaderError constructs an error from an event-stream error/exception message.
+// codeHeader and messageHeader are the event header names for error code and message respectively.
 func bedrockEventStreamHeaderError(msg eventstream.Message, codeHeader string, messageHeader string) error {
 	code := "UnknownError"
 	message := code
@@ -267,6 +289,7 @@ func bedrockEventStreamHeaderError(msg eventstream.Message, codeHeader string, m
 	return fmt.Errorf("%s: %s", code, message)
 }
 
+// cloneHeader returns a deep copy of in. in may be nil (returns empty header).
 func cloneHeader(in http.Header) http.Header {
 	out := make(http.Header, len(in))
 	for k, values := range in {
@@ -275,6 +298,9 @@ func cloneHeader(in http.Header) http.Header {
 	return out
 }
 
+// bedrockRuntimeBaseURL returns the Bedrock runtime base URL from m.BaseURL when set,
+// otherwise constructs the regional default "https://bedrock-runtime.{region}.amazonaws.com".
+// m must be non-nil. Returns an error when neither BaseURL nor AWSRegion is available.
 func bedrockRuntimeBaseURL(m *dslmeta.Meta) (string, error) {
 	if baseURL := strings.TrimRight(strings.TrimSpace(m.BaseURL), "/"); baseURL != "" {
 		return baseURL, nil
@@ -286,6 +312,10 @@ func bedrockRuntimeBaseURL(m *dslmeta.Meta) (string, error) {
 	return "https://bedrock-runtime." + region + ".amazonaws.com", nil
 }
 
+// bedrockHTTPPassthroughBaseURL returns the base URL for the Bedrock HTTP passthrough path.
+// Uses m.BaseURL when set; otherwise constructs the regional URL, selecting mantle vs runtime
+// depending on whether provider is "aws-bedrock-mantle".
+// m must be non-nil. Returns an error when neither BaseURL nor AWSRegion is available.
 func bedrockHTTPPassthroughBaseURL(provider string, m *dslmeta.Meta) (string, error) {
 	if baseURL := strings.TrimRight(strings.TrimSpace(m.BaseURL), "/"); baseURL != "" {
 		return baseURL, nil
@@ -300,6 +330,9 @@ func bedrockHTTPPassthroughBaseURL(provider string, m *dslmeta.Meta) (string, er
 	return "https://bedrock-runtime." + region + ".amazonaws.com", nil
 }
 
+// signBedrockHTTPRequest adds an AWS SigV4 Authorization header to req.
+// ctx must be non-nil. req must be non-nil. m must have non-empty AWSRegion, AWSAccessKeyID,
+// and AWSSecretAccessKey; AWSSessionToken may be empty. body is the raw request payload (may be empty).
 func signBedrockHTTPRequest(ctx context.Context, req *http.Request, m *dslmeta.Meta, body []byte) error {
 	region := strings.ToLower(strings.TrimSpace(m.AWSRegion))
 	if region == "" {
@@ -321,6 +354,10 @@ func signBedrockHTTPRequest(ctx context.Context, req *http.Request, m *dslmeta.M
 	return v4.NewSigner().SignHTTP(ctx, creds, req, payloadHash, "bedrock", region, time.Now().UTC())
 }
 
+// bedrockRuntimeTarget classifies a Bedrock request URL path into an operation name:
+// "invoke", "invoke-with-response-stream", or "http-passthrough".
+// requestPath is TrimSpace'd internally; raw values are accepted.
+// Returns an error when the path cannot be parsed or is an unsupported format.
 func bedrockRuntimeTarget(requestPath string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(requestPath))
 	if err != nil {

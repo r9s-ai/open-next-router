@@ -11,6 +11,12 @@ import (
 	sdk "github.com/meterry-com/meterry-go"
 )
 
+// VerifyWebhookSignature validates the HMAC signature of a Meterry webhook delivery.
+// secret, timestamp, and signature are TrimSpace'd internally; raw values are accepted.
+// body is the raw request body; it may be empty.
+// now is the reference time used for replay-protection; tolerance is the allowed delta
+// (defaults to 5 minutes when <= 0). Returns an error when any field is missing, the
+// timestamp is out of range, or the signature does not match.
 func VerifyWebhookSignature(secret, timestamp, signature string, body []byte, now time.Time, tolerance time.Duration) error {
 	secret = strings.TrimSpace(secret)
 	timestamp = strings.TrimSpace(timestamp)
@@ -43,6 +49,9 @@ type WebhookEvent struct {
 	Data      map[string]any `json:"data"`
 }
 
+// ParseWebhookEvent decodes a Meterry webhook JSON body and normalizes the event fields.
+// body must be valid JSON; returns an error on decode failure or when no event type can be determined.
+// ID and Type are resolved by falling back through several field aliases in the payload.
 func ParseWebhookEvent(body []byte) (WebhookEvent, error) {
 	var event WebhookEvent
 	if err := json.Unmarshal(body, &event); err != nil {
@@ -69,6 +78,9 @@ func ParseWebhookEvent(body []byte) (WebhookEvent, error) {
 	return event, nil
 }
 
+// Subject extracts the subject_type and subject_id from the webhook event data.
+// It first looks for a nested "subject" object inside Data, then falls back to Data itself.
+// Returns empty strings when neither is found.
 func (e WebhookEvent) Subject() (subjectType, subjectID string) {
 	var subject map[string]any
 	if e.Data != nil {
@@ -82,6 +94,8 @@ func (e WebhookEvent) Subject() (subjectType, subjectID string) {
 	return stringValue(subject, "subject_type"), stringValue(subject, "subject_id")
 }
 
+// stringValue returns the string value for key from m, TrimSpace'd.
+// m may be nil; returns "" when the key is absent or the value is not a string.
 func stringValue(m map[string]any, key string) string {
 	if m == nil {
 		return ""

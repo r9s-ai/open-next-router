@@ -124,6 +124,7 @@ func FirstInt(vals ...int) int {
 }
 
 // GetFirstIntByPaths returns the first non-zero integer resolved from the given paths.
+// root may be nil (returns 0). Each path must start with "$."; raw (untrimmed) paths are accepted.
 func GetFirstIntByPaths(root map[string]any, paths ...string) int {
 	for _, path := range paths {
 		if v := GetIntByPath(root, path); v != 0 {
@@ -182,6 +183,7 @@ func CoerceFloatOK(v any) (float64, bool) {
 }
 
 // GetIntByPath reads integer values from a restricted JSONPath subset and sums matched values.
+// root may be nil (returns 0). path must start with "$." or be "$"; raw (untrimmed) path is accepted.
 // Supported syntax:
 // - $.a.b.c
 // - $.items[0].x
@@ -198,6 +200,7 @@ func GetIntByPath(root map[string]any, path string) int {
 }
 
 // GetFloatByPath reads float values from a restricted JSONPath subset and sums matched values.
+// root may be nil (returns 0). path must start with "$."; raw (untrimmed) path is accepted.
 func GetFloatByPath(root map[string]any, path string) float64 {
 	sum, _ := GetFloatByPathWithMatch(root, path)
 	return sum
@@ -205,6 +208,7 @@ func GetFloatByPath(root map[string]any, path string) float64 {
 
 // GetFloatByPathWithMatch reads float values from a restricted JSONPath subset,
 // sums matched values, and reports whether the path matched.
+// root may be nil (returns 0, false). path must start with "$."; raw (untrimmed) path is accepted.
 func GetFloatByPathWithMatch(root map[string]any, path string) (float64, bool) {
 	sum := 0.0
 	if !VisitValuesByPath(root, path, func(v any) {
@@ -217,6 +221,7 @@ func GetFloatByPathWithMatch(root map[string]any, path string) (float64, bool) {
 
 // GetStringByPath reads a string from a restricted JSONPath subset.
 // When wildcard is used, returns the first non-empty string.
+// root may be nil (returns ""). path must start with "$."; raw (untrimmed) path is accepted.
 func GetStringByPath(root map[string]any, path string) string {
 	compiled, ok := lookupCompiledPath(path)
 	if !ok {
@@ -226,6 +231,7 @@ func GetStringByPath(root map[string]any, path string) string {
 }
 
 // GetFirstStringByPaths returns the first non-empty string resolved from the given paths.
+// root may be nil (returns ""). Each path must start with "$."; raw (untrimmed) paths are accepted.
 func GetFirstStringByPaths(root map[string]any, paths ...string) string {
 	for _, path := range paths {
 		if v := strings.TrimSpace(GetStringByPath(root, path)); v != "" {
@@ -236,6 +242,7 @@ func GetFirstStringByPaths(root map[string]any, paths ...string) string {
 }
 
 // GetValuesByPath reads all matched terminal values from a restricted JSONPath subset.
+// root may be nil (returns nil, false). path must start with "$."; raw (untrimmed) path is accepted.
 func GetValuesByPath(root any, path string) ([]any, bool) {
 	vals := make([]any, 0)
 	if !VisitValuesByPath(root, path, func(v any) {
@@ -248,6 +255,7 @@ func GetValuesByPath(root any, path string) ([]any, bool) {
 
 // VisitValuesByPath walks all matched terminal values from a restricted JSONPath subset.
 // It returns whether the path matched, even when the final wildcard expansion is empty.
+// root may be nil. path must start with "$."; raw (untrimmed) path is accepted. visit must be non-nil.
 func VisitValuesByPath(root any, path string, visit func(any)) bool {
 	compiled, ok := lookupCompiledPath(path)
 	if !ok {
