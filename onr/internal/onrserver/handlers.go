@@ -29,6 +29,12 @@ const (
 	ctxKeyRequestContentType = "onr.request_content_type"
 )
 
+// makeHandler returns a Gin handler for the given API endpoint that orchestrates
+// request body inspection, billing balance enforcement, provider selection, upstream proxy,
+// and billing event enqueuing.
+// cfg, st, and pclient must be non-nil. api is a non-empty API identifier (raw, not TrimSpace'd).
+// requestIDHeaderKey is resolved internally via requestid.ResolveHeaderKey.
+// billing may be nil (billing is skipped).
 func makeHandler(cfg *config.Config, st *state, pclient *proxy.Client, api string, requestIDHeaderKey string, billing *meterry.Client) gin.HandlerFunc {
 	requestIDHeaderKey = requestid.ResolveHeaderKey(requestIDHeaderKey)
 	return func(c *gin.Context) {
@@ -125,6 +131,9 @@ func makeHandler(cfg *config.Config, st *state, pclient *proxy.Client, api strin
 	}
 }
 
+// inspectRequestBody reads and parses the request body, caching the parsed fields in c.
+// c must be non-nil with a non-nil Request. api is used verbatim to determine allowable body types.
+// Returns (bodyBytes, isStream, model, error); model is TrimSpace'd.
 func inspectRequestBody(c *gin.Context, api string) ([]byte, bool, string, error) {
 	bodyBytes, err := ioReadAllLimit(c.Request.Body, 16<<20) // 16MB
 	if err != nil {
@@ -144,6 +153,9 @@ func inspectRequestBody(c *gin.Context, api string) ([]byte, bool, string, error
 	return bodyBytes, info.Stream, strings.TrimSpace(info.Model), nil
 }
 
+// selectProvider resolves the upstream provider from token override, header, or model routing (in that order).
+// st must be non-nil. tokenProvider, headerProvider, and model are TrimSpace'd and lowercased internally.
+// Returns ("", "") when no provider can be resolved.
 func selectProvider(st *state, tokenProvider string, headerProvider string, model string) (provider string, source string) {
 	if p := strings.ToLower(strings.TrimSpace(tokenProvider)); p != "" {
 		return p, "token"
@@ -161,6 +173,9 @@ func selectProvider(st *state, tokenProvider string, headerProvider string, mode
 	return "", ""
 }
 
+// peekJSONBody reads and parses the request body assuming application/json content type,
+// caching the parsed fields in c. c must be non-nil with a non-nil Request.
+// Returns (bodyBytes, isStream, model, error); model is TrimSpace'd.
 func peekJSONBody(c *gin.Context) ([]byte, bool, string, error) {
 	b, err := ioReadAllLimit(c.Request.Body, 16<<20) // 16MB
 	if err != nil {
@@ -182,6 +197,8 @@ func cacheRequestInspection(c *gin.Context, body []byte, root map[string]any, mo
 	c.Set(ctxKeyRequestContentType, contentType)
 }
 
+// writeOpenAIError writes an HTTP 400 OpenAI-shaped error response to c.
+// c must be non-nil. requestIDHeaderKey and code/msg are used verbatim.
 func writeOpenAIError(c *gin.Context, requestIDHeaderKey string, code, msg string) {
 	writeOpenAIErrorWithStatus(c, requestIDHeaderKey, http.StatusBadRequest, openAIInvalidRequestType, code, msg)
 }
@@ -236,6 +253,8 @@ func writeProxyError(c *gin.Context, requestIDHeaderKey string, err error) {
 	writeOpenAIError(c, requestIDHeaderKey, "proxy_error", err.Error())
 }
 
+// writeOpenAIErrorWithParam writes an HTTP 400 OpenAI-shaped error response with a "param" field to c.
+// c must be non-nil. All string parameters are used verbatim.
 func writeOpenAIErrorWithParam(c *gin.Context, requestIDHeaderKey string, code, msg, param string) {
 	requestIDHeaderKey = requestid.ResolveHeaderKey(requestIDHeaderKey)
 	if c != nil {
@@ -253,6 +272,8 @@ func writeOpenAIErrorWithParam(c *gin.Context, requestIDHeaderKey string, code, 
 	})
 }
 
+// ioReadAllLimit reads up to limit bytes from rc and returns an error if the body exceeds the limit.
+// rc must be non-nil; it is always closed before returning. limit must be > 0.
 func ioReadAllLimit(rc io.ReadCloser, limit int64) ([]byte, error) {
 	defer func() { _ = rc.Close() }()
 	var buf bytes.Buffer

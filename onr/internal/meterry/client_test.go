@@ -213,3 +213,71 @@ func TestClientApplyWebhookInvalidatesBalanceCache(t *testing.T) {
 		t.Fatalf("post-webhook Meterry requests=%d, want 2", got)
 	}
 }
+
+// TestNewEnabledClientIsNonNilAndLifecycle verifies that New with Enabled=true returns a
+// non-nil client, that Enabled() / BalanceEnabled() return the expected values, and that
+// Close() cleanly shuts down the background worker. This documents that Enabled() and
+// BalanceEnabled() always have a valid non-nil receiver: New returns a non-nil *Client
+// on success or an error, never (nil, nil).
+func TestNewEnabledClientIsNonNilAndLifecycle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	c, err := New(Config{
+		Enabled:          true,
+		BaseURL:          srv.URL,
+		ProjectID:        "proj",
+		APIKey:           "secret",
+		ExtractorRuleSet: "ers",
+		OutboxDir:        t.TempDir(),
+		RetryInterval:    5 * time.Millisecond,
+		RequestTimeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New enabled: err=%v", err)
+	}
+	if c == nil {
+		t.Fatal("New enabled: returned nil client")
+	}
+	if !c.Enabled() {
+		t.Fatal("enabled client: Enabled() should be true")
+	}
+	if c.BalanceEnabled() {
+		t.Fatal("enabled client without balance config: BalanceEnabled() should be false")
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("enabled client: Close err=%v", err)
+	}
+}
+
+// TestNewDisabledClientIsNonNil verifies that New with Enabled=false returns a non-nil
+// client whose Enabled/BalanceEnabled return false and whose operations are no-ops.
+func TestNewDisabledClientIsNonNil(t *testing.T) {
+	c, err := New(Config{Enabled: false})
+	if err != nil {
+		t.Fatalf("New disabled: err=%v", err)
+	}
+	if c == nil {
+		t.Fatal("New disabled: returned nil client")
+	}
+	if c.Enabled() {
+		t.Fatal("disabled client: Enabled() should be false")
+	}
+	if c.BalanceEnabled() {
+		t.Fatal("disabled client: BalanceEnabled() should be false")
+	}
+	if err := c.ApplyWebhook("evt", "wallet.balance_changed", "api_key", "sub"); err != nil {
+		t.Fatalf("disabled client: ApplyWebhook err=%v", err)
+	}
+	allowed, err := c.CheckBalance(t.Context(), "api_key", "sub")
+	if err != nil {
+		t.Fatalf("disabled client: CheckBalance err=%v", err)
+	}
+	if !allowed {
+		t.Fatal("disabled client: CheckBalance should return true (allow)")
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("disabled client: Close err=%v", err)
+	}
+}

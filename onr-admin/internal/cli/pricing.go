@@ -67,6 +67,9 @@ func newPricingSyncCmd() *cobra.Command {
 	return cmd
 }
 
+// runPricingSyncWithOptions executes the pricing sync command using the parsed options.
+// Fetches model pricing from the catalog URL and writes a price.yaml file.
+// All string fields in opts are TrimSpace'd internally; raw values are accepted.
 func runPricingSyncWithOptions(opts pricingSyncOptions) error {
 	providers, err := resolvePricingSyncProviders(opts)
 	if err != nil {
@@ -126,6 +129,8 @@ func runPricingSyncWithOptions(opts pricingSyncOptions) error {
 	return nil
 }
 
+// resolvePricingSyncProviders determines the target provider list from explicit flags or,
+// if none are set, from the DSL registry discovered via opts.cfgPath/opts.providersDir.
 func resolvePricingSyncProviders(opts pricingSyncOptions) ([]string, error) {
 	if providers, err := parseProviderTargets(opts.provider, opts.providersCSV); err == nil && len(providers) > 0 {
 		return providers, nil
@@ -161,6 +166,8 @@ func newPricingProvidersCmd() *cobra.Command {
 	return cmd
 }
 
+// runPricingProvidersWithOptions lists providers from the models.dev catalog,
+// optionally filtered by the search keyword in opts.search.
 func runPricingProvidersWithOptions(opts pricingProvidersOptions) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -181,6 +188,9 @@ func runPricingProvidersWithOptions(opts pricingProvidersOptions) error {
 	return nil
 }
 
+// buildProviderRows converts catalog entries to display rows sorted by provider ID,
+// filtered by search when non-empty (case-insensitive substring match against ID and name).
+// search is TrimSpace'd internally.
 func buildProviderRows(catalog pricing.Catalog, search string) []string {
 	keys := make([]string, 0, len(catalog.Providers))
 	for providerID := range catalog.Providers {
@@ -208,6 +218,8 @@ func buildProviderRows(catalog pricing.Catalog, search string) []string {
 	return rows
 }
 
+// parseProviderTargets parses provider targets from either a single provider name or a CSV list.
+// provider and providersCSV are TrimSpace'd internally. Returns an error when both are empty.
 func parseProviderTargets(provider, providersCSV string) ([]string, error) {
 	p := strings.TrimSpace(provider)
 	if p != "" {
@@ -234,6 +246,8 @@ func parseProviderTargets(provider, providersCSV string) ([]string, error) {
 	return out, nil
 }
 
+// parseCSVList splits in on commas, semicolons, and whitespace, trims each element,
+// and returns the non-empty results. in is TrimSpace'd; returns nil when empty.
 func parseCSVList(in string) []string {
 	raw := strings.TrimSpace(in)
 	if raw == "" {

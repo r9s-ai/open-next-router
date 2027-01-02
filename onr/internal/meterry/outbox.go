@@ -12,11 +12,17 @@ import (
 	"sync"
 )
 
+// outbox is a file-backed append-only event queue stored as newline-delimited JSON.
+// All methods are safe for concurrent use.
 type outbox struct {
 	mu   sync.Mutex
 	path string
 }
 
+// eventOutbox is the interface for a durable event queue.
+// append persists an event; first returns the oldest unprocessed event (io.EOF when empty);
+// ack removes the event identified by the opaque token returned by first;
+// fail marks the event as permanently failed (dead-letter) after repeated delivery attempts.
 type eventOutbox interface {
 	append(event Event) error
 	first() (Event, string, error)
@@ -24,6 +30,8 @@ type eventOutbox interface {
 	fail(token string, event Event) error
 }
 
+// openOutbox creates or opens the JSONL outbox file inside dir.
+// dir is TrimSpace'd; returns an error when empty or when the directory cannot be created.
 func openOutbox(dir string) (*outbox, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -35,6 +43,8 @@ func openOutbox(dir string) (*outbox, error) {
 	return &outbox{path: filepath.Join(dir, "events.jsonl")}, nil
 }
 
+// append JSON-encodes event and appends it as a single line to the outbox file.
+// o must be non-nil.
 func (o *outbox) append(event Event) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -58,6 +68,8 @@ func (o *outbox) append(event Event) error {
 	return f.Close()
 }
 
+// first returns the first event in the outbox file along with its idempotency key as token.
+// Returns io.EOF when the file is absent or empty. o must be non-nil.
 func (o *outbox) first() (Event, string, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -90,6 +102,10 @@ func (o *outbox) first() (Event, string, error) {
 	return event, event.IdempotencyKey, nil
 }
 
+// ack removes the first occurrence of the event with the given idempotencyKey from the outbox
+// by rewriting the file without that entry. No-ops when the file does not exist.
+// idempotencyKey is the token returned by first; it is used verbatim (not TrimSpace'd).
+// o must be non-nil.
 func (o *outbox) ack(idempotencyKey string) (retErr error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -151,4 +167,6 @@ func (o *outbox) ack(idempotencyKey string) (retErr error) {
 	return nil
 }
 
+// fail is a no-op for the file-backed outbox; dead-lettering is not supported.
+// token and event are unused. o must be non-nil.
 func (o *outbox) fail(token string, event Event) error { return nil }

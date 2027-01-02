@@ -25,6 +25,9 @@ type WAVHeader struct {
 	Subchunk2Size uint32
 }
 
+// WAVDurationFromBinary parses a PCM WAV header and returns the audio duration in seconds.
+// data must be at least 44 bytes and begin with a valid RIFF/WAVE header.
+// Only PCM (audio format 1) is supported.
 func WAVDurationFromBinary(data []byte) (float64, error) {
 	const wavHeaderSize = 44
 	if len(data) < wavHeaderSize {
@@ -58,6 +61,8 @@ func WAVDurationFromBinary(data []byte) (float64, error) {
 	return float64(totalSamples) / float64(header.SampleRate), nil
 }
 
+// MP3DurationFromBinary decodes an MP3 stream and returns the duration in seconds.
+// data must be non-empty and contain a valid MP3 stream.
 func MP3DurationFromBinary(data []byte) (float64, error) {
 	if len(data) == 0 {
 		return 0, fmt.Errorf("empty mp3 payload")
@@ -87,6 +92,9 @@ const (
 	FormatUnknown Format = "unknown"
 )
 
+// DetectFormat inspects the first bytes of data to detect WAV or MP3 format.
+// data may be empty (returns FormatUnknown). No minimum length is required; short data
+// that cannot be identified returns FormatUnknown.
 func DetectFormat(data []byte) Format {
 	if len(data) < 4 {
 		return FormatUnknown
@@ -106,6 +114,8 @@ func DetectFormat(data []byte) Format {
 	return FormatUnknown
 }
 
+// DurationFromBytes detects the audio format and returns the duration in seconds.
+// data may be empty or unrecognized, in which case an error is returned.
 func DurationFromBytes(data []byte) (float64, error) {
 	switch DetectFormat(data) {
 	case FormatWAV:
@@ -117,6 +127,9 @@ func DurationFromBytes(data []byte) (float64, error) {
 	}
 }
 
+// EstimatedTokensFromDuration converts audio duration to an estimated token count
+// using the OpenAI convention of 1250 tokens per 60 seconds.
+// durationSeconds <= 0 returns 0.
 func EstimatedTokensFromDuration(durationSeconds float64) int {
 	if durationSeconds <= 0 {
 		return 0
@@ -127,6 +140,8 @@ func EstimatedTokensFromDuration(durationSeconds float64) int {
 	return int(math.Ceil(tokensPerSecond * durationSeconds))
 }
 
+// EstimatedTokensFromBytes detects format, computes duration, and estimates tokens.
+// data may be empty or unrecognized, in which case an error is returned.
 func EstimatedTokensFromBytes(data []byte) (int, error) {
 	duration, err := DurationFromBytes(data)
 	if err != nil {
@@ -135,6 +150,8 @@ func EstimatedTokensFromBytes(data []byte) (int, error) {
 	return EstimatedTokensFromDuration(duration), nil
 }
 
+// DurationFromBytesOrDefault returns the audio duration from data, or defaultSeconds on error.
+// data may be empty. defaultSeconds may be any value including <= 0.
 func DurationFromBytesOrDefault(data []byte, defaultSeconds float64) float64 {
 	duration, err := DurationFromBytes(data)
 	if err != nil {
@@ -143,10 +160,14 @@ func DurationFromBytesOrDefault(data []byte, defaultSeconds float64) float64 {
 	return duration
 }
 
+// EstimatedTokensFromBytesOrDefault estimates audio tokens from data,
+// falling back to defaultSeconds on decode error. data may be empty.
 func EstimatedTokensFromBytesOrDefault(data []byte, defaultSeconds float64) int {
 	return EstimatedTokensFromDuration(DurationFromBytesOrDefault(data, defaultSeconds))
 }
 
+// SumDurationsFromPayloads sums audio durations from all payloads.
+// payloads may be empty (returns 0, nil). An error from any single payload short-circuits and returns 0.
 func SumDurationsFromPayloads(payloads [][]byte) (float64, error) {
 	total := 0.0
 	for _, payload := range payloads {
@@ -159,6 +180,8 @@ func SumDurationsFromPayloads(payloads [][]byte) (float64, error) {
 	return total, nil
 }
 
+// SumEstimatedTokensFromPayloads sums estimated tokens from all audio payloads.
+// payloads may be empty (returns 0, nil). An error from any single payload short-circuits and returns 0.
 func SumEstimatedTokensFromPayloads(payloads [][]byte) (int, error) {
 	total := 0
 	for _, payload := range payloads {
@@ -171,6 +194,8 @@ func SumEstimatedTokensFromPayloads(payloads [][]byte) (int, error) {
 	return total, nil
 }
 
+// SumDurationsFromPayloadsOrDefault sums durations from all payloads, using defaultSeconds
+// for any payload that fails to decode. payloads may be empty (returns 0).
 func SumDurationsFromPayloadsOrDefault(payloads [][]byte, defaultSeconds float64) float64 {
 	total := 0.0
 	for _, payload := range payloads {
@@ -179,6 +204,8 @@ func SumDurationsFromPayloadsOrDefault(payloads [][]byte, defaultSeconds float64
 	return total
 }
 
+// SumEstimatedTokensFromPayloadsOrDefault sums estimated tokens from all payloads,
+// using defaultSeconds for any payload that fails to decode. payloads may be empty (returns 0).
 func SumEstimatedTokensFromPayloadsOrDefault(payloads [][]byte, defaultSeconds float64) int {
 	total := 0
 	for _, payload := range payloads {

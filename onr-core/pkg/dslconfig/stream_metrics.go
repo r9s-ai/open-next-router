@@ -66,11 +66,13 @@ func NewStreamMetricsAggregator(meta *dslmeta.Meta, usageCfg *UsageExtractConfig
 }
 
 // OnSSEDataJSON requires a valid StreamMetricsAggregator receiver.
+// a must not be nil.
 func (a *StreamMetricsAggregator) OnSSEDataJSON(payload []byte) error {
 	return a.OnSSEEventDataJSON("", payload)
 }
 
 // OnSSEEventDataJSON requires a valid StreamMetricsAggregator receiver.
+// a must not be nil.
 func (a *StreamMetricsAggregator) OnSSEEventDataJSON(event string, payload []byte) error {
 	payload = bytes.TrimSpace(payload)
 	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
@@ -146,11 +148,9 @@ func (a *StreamMetricsAggregator) OnSSEEventDataJSON(event string, payload []byt
 
 // OnSSETail parses a text/event-stream buffer and feeds each "data:" JSON payload into the aggregator.
 // OnSSETail requires a valid StreamMetricsAggregator receiver.
+// a must not be nil.
 func (a *StreamMetricsAggregator) OnSSETail(sse []byte) {
 	tap := ssemetrics.NewTap(ssemetrics.WithEventDataHandler(a))
-	if tap == nil {
-		return
-	}
 	_, _ = tap.Write(sse)
 	tap.Finish()
 }
@@ -160,6 +160,7 @@ func (a *StreamMetricsAggregator) OnSSETail(sse []byte) {
 // - usageOk: true when non-zero upstream usage is available.
 // - cachedTokens: only meaningful when usageOk is true.
 // Result requires a valid StreamMetricsAggregator receiver.
+// a must not be nil.
 func (a *StreamMetricsAggregator) Result() (usage *Usage, cachedTokens int, finishReason string, usageOk bool) {
 	finishReason = strings.TrimSpace(a.finishReason)
 

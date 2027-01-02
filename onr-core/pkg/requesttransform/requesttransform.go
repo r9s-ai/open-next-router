@@ -162,7 +162,9 @@ func Apply(meta *dslmeta.Meta, contentType string, body []byte, value map[string
 }
 
 // ApplyReqMap remaps a request object root to another object-root request schema.
-// out should be the already-parsed request object root when available; otherwise raw is reparsed.
+// mode must be a recognized req_map mode string (trimmed internally).
+// out should be the already-parsed request object root when available (may be nil); when nil, raw is parsed.
+// raw may be nil when out is non-nil.
 func ApplyReqMap(mode string, raw []byte, out map[string]any, opts ApplyOptions) ([]byte, map[string]any, error) {
 	ce := strings.ToLower(strings.TrimSpace(opts.ContentEncoding))
 	if ce != "" && ce != contentEncodingIdentity {
@@ -503,6 +505,9 @@ func buildClaudeToolsAndChoice(req *apitypes.OpenAIChatCompletionsRequest) ([]ap
 	return tools, choice
 }
 
+// collectRequiredProperties extracts a list of required property names from a JSON schema
+// "required" field value. v may be []string or []any (mixed arrays have non-string items skipped).
+// Returns nil for any other type.
 func collectRequiredProperties(v any) []string {
 	switch typed := v.(type) {
 	case []string:
@@ -706,6 +711,8 @@ func buildClaudeBlocks(content *apitypes.OpenAIChatMessageContent) []apitypes.Cl
 	return out
 }
 
+// normalizeStopSequences converts an OpenAI stop field to a list of non-empty stop strings.
+// stop may be nil (returns nil). Empty strings within the list are skipped.
 func normalizeStopSequences(stop *apitypes.OpenAIChatStop) []string {
 	if stop == nil {
 		return nil
@@ -722,6 +729,9 @@ func normalizeStopSequences(stop *apitypes.OpenAIChatStop) []string {
 	return out
 }
 
+// convertReasoningEffortToThinking maps an OpenAI reasoning_effort string to a Claude ThinkingConfig.
+// reasoning is lowercased and trimmed internally; model is trimmed to determine adaptive-thinking support.
+// Empty/none/off/disabled/minimal reasoning maps to a disabled config.
 func convertReasoningEffortToThinking(reasoning string, model string) *apitypes.ThinkingConfig {
 	normalized := strings.ToLower(strings.TrimSpace(reasoning))
 	switch normalized {
@@ -756,6 +766,8 @@ func convertReasoningEffortToThinking(reasoning string, model string) *apitypes.
 	}
 }
 
+// supportsAdaptiveThinking reports whether model supports the "adaptive" Claude thinking mode.
+// model is lowercased and trimmed internally; raw value is accepted.
 func supportsAdaptiveThinking(model string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(model))
 	return strings.HasPrefix(normalized, "claude-opus-4-6") || strings.HasPrefix(normalized, "claude-sonnet-4-6")
@@ -782,6 +794,9 @@ func normalizeFallbackThinking(thinking *apitypes.ThinkingConfig, model string) 
 	}
 }
 
+// claudeModelMaxTokens returns the max_tokens ceiling for the given Claude model.
+// model is lowercased and trimmed internally; raw value is accepted.
+// Falls back to defaultAnthropicMaxTokens for unrecognized models.
 func claudeModelMaxTokens(model string) int {
 	normalized := strings.ToLower(strings.TrimSpace(model))
 	if normalized == "" {
@@ -1235,6 +1250,8 @@ var allowedReqMapModes = map[string]struct{}{
 // mimeTypeFromFilename returns the MIME type for file extensions that Gemini
 // inlineData accepts (documents, images, audio, video). Returns "" for
 // unrecognised extensions so the caller can skip the part.
+// mimeTypeFromFilename returns the MIME type for the file extension of filename.
+// filename may be empty or lack an extension (returns ""). The extension lookup is case-insensitive.
 func mimeTypeFromFilename(filename string) string {
 	dot := strings.LastIndex(filename, ".")
 	if dot < 0 {
@@ -1243,8 +1260,9 @@ func mimeTypeFromFilename(filename string) string {
 	return fileExtMimeTypes[strings.ToLower(filename[dot:])]
 }
 
-// convertReasoningEffortToGeminiThinkingConfig maps a nonempty OpenAI effort to
-// the thinking field supported by the upstream model ID. Unknown IDs use levels.
+// convertReasoningEffortToGeminiThinkingConfig maps a non-empty OpenAI reasoning_effort string to
+// a Gemini thinking config appropriate for model. Unknown model IDs use effort-based levels.
+// reasoningEffort must be non-empty (callers gate on this); model is used for version detection.
 func convertReasoningEffortToGeminiThinkingConfig(reasoningEffort string, model string) *apitypes.GeminiThinkingConfig {
 	kind := apitransform.ParseGeminiModelKind(model)
 	if kind.IsModern() {
@@ -1315,6 +1333,8 @@ var detailToMediaResolution = map[string]string{
 	"":           apitypes.MediaResolutionMedium,
 }
 
+// convertDetailToMediaResolution maps an OpenAI image_url detail string to a Gemini media resolution.
+// detail is lowercased and trimmed internally; unknown values map to MediaResolutionMedium.
 func convertDetailToMediaResolution(detail string) string {
 	normalized := strings.ToLower(strings.TrimSpace(detail))
 	if resolution, ok := detailToMediaResolution[normalized]; ok {
@@ -1323,6 +1343,9 @@ func convertDetailToMediaResolution(detail string) string {
 	return apitypes.MediaResolutionMedium
 }
 
+// convertModalitiesToGemini maps OpenAI modality strings to their Gemini equivalents.
+// modalities may be empty (returns nil). Unknown modality strings are uppercased and forwarded.
+// Duplicates are removed.
 func convertModalitiesToGemini(modalities []string) []string {
 	if len(modalities) == 0 {
 		return nil

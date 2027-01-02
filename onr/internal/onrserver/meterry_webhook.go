@@ -12,6 +12,9 @@ import (
 	"github.com/r9s-ai/open-next-router/pkg/config"
 )
 
+// meterryWebhookHandler returns a Gin handler that receives and applies Meterry webhook events
+// for balance enforcement. It verifies the HMAC signature and updates the subject's blocked state.
+// cfg and billing may be nil (the handler returns 404 when either is nil or the feature is disabled).
 func meterryWebhookHandler(cfg *config.Config, billing *meterry.Client) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if cfg == nil || billing == nil || !billing.Enabled() || !cfg.Meterry.BalanceEnforcement.Enabled {
@@ -50,6 +53,8 @@ func meterryWebhookHandler(cfg *config.Config, billing *meterry.Client) gin.Hand
 			return
 		}
 		subjectType, subjectID := event.Subject()
+		// The file store matches event types exactly. Normalize the name
+		// here so standalone and Redis-backed deployments agree.
 		if err := billing.ApplyWebhook(event.ID, strings.ToLower(strings.TrimSpace(event.Type)), subjectType, subjectID); err != nil {
 			c.AbortWithStatus(http.StatusInternalServerError)
 			return

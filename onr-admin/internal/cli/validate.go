@@ -30,6 +30,8 @@ func newValidateCmd() *cobra.Command {
 	return cmd
 }
 
+// validateOptions holds parsed flag values for the validate subcommands.
+// stdout must be non-nil when calling runValidateTarget.
 type validateOptions struct {
 	cfgPath       string
 	keysPath      string
@@ -53,6 +55,7 @@ func newValidateTargetCmd(target string) *cobra.Command {
 	return cmd
 }
 
+// addValidateFlags registers the standard validate flags on cmd. cmd and opts must be non-nil.
 func addValidateFlags(cmd *cobra.Command, opts *validateOptions) {
 	fs := cmd.Flags()
 	fs.StringVar(&opts.cfgPath, "config", "onr.yaml", "config yaml path")
@@ -62,6 +65,8 @@ func addValidateFlags(cmd *cobra.Command, opts *validateOptions) {
 	fs.BoolVar(&opts.showUsagePlan, "show-usage-plan", false, "print compiled usage execution plans after provider validation")
 }
 
+// runValidateTarget runs the validate command for the specified target ("all", "keys",
+// "models", or "providers"). opts.stdout must be non-nil.
 func runValidateTarget(target string, opts validateOptions) error {
 	cfg, _ := store.LoadConfigIfExists(strings.TrimSpace(opts.cfgPath))
 	keysPath, modelsPath := store.ResolveDataPaths(cfg, opts.keysPath, opts.modelsPath)
@@ -91,6 +96,7 @@ func runValidateTarget(target string, opts validateOptions) error {
 	}
 }
 
+// validateKeys loads and validates the keys.yaml at path. stdout must be non-nil.
 func validateKeys(path string, stdout io.Writer) error {
 	doc, err := store.LoadOrInitKeysDoc(path)
 	if err != nil {
@@ -106,6 +112,7 @@ func validateKeys(path string, stdout io.Writer) error {
 	return nil
 }
 
+// validateModels loads and validates the models.yaml at path. stdout must be non-nil.
 func validateModels(path string, stdout io.Writer) error {
 	doc, err := store.LoadOrInitModelsDoc(path)
 	if err != nil {
@@ -121,6 +128,9 @@ func validateModels(path string, stdout io.Writer) error {
 	return nil
 }
 
+// validateProviders validates the provider DSL source at path. When showUsagePlan is true,
+// it additionally prints the compiled usage execution plans as JSON to stdout.
+// stdout must be non-nil.
 func validateProviders(path string, showUsagePlan bool, stdout io.Writer) error {
 	res, err := dslconfig.ValidateProvidersPath(path)
 	if err != nil {
@@ -144,6 +154,7 @@ func validateProviders(path string, showUsagePlan bool, stdout io.Writer) error 
 	return nil
 }
 
+// loadValidatedProviderFiles loads all provider files from dir and returns them sorted by name.
 func loadValidatedProviderFiles(dir string) ([]dslconfig.ProviderFile, error) {
 	reg, res, err := loadRegistryFromProviderSource(dir)
 	if err != nil {
@@ -163,6 +174,8 @@ func loadValidatedProviderFiles(dir string) ([]dslconfig.ProviderFile, error) {
 	return out, nil
 }
 
+// buildUsagePlanJSON serializes the compiled usage execution plans for each provider
+// to indented JSON. providers may be nil or empty (returns "[]").
 func buildUsagePlanJSON(providers []dslconfig.ProviderFile) ([]byte, error) {
 	type providerUsagePlanOutput struct {
 		Provider string                               `json:"provider"`

@@ -97,6 +97,8 @@ func initEmptyModelsDoc() *yaml.Node {
 	return doc
 }
 
+// ensureProvidersMap guarantees that doc contains a "providers" mapping node at the root level.
+// Creates the mapping when absent. doc may be nil (no-op).
 func ensureProvidersMap(doc *yaml.Node) {
 	if doc == nil {
 		return
@@ -117,6 +119,8 @@ func ensureProvidersMap(doc *yaml.Node) {
 	mappingSet(root, "providers", &yaml.Node{Kind: yaml.MappingNode})
 }
 
+// ensureModelsMap guarantees that doc contains a "models" mapping node at the root level.
+// Creates the mapping when absent. doc may be nil (no-op).
 func ensureModelsMap(doc *yaml.Node) {
 	if doc == nil {
 		return
@@ -137,6 +141,7 @@ func ensureModelsMap(doc *yaml.Node) {
 	mappingSet(root, "models", &yaml.Node{Kind: yaml.MappingNode})
 }
 
+// encodeYAML serialises doc to YAML bytes using 2-space indentation. doc must be non-nil.
 func encodeYAML(doc *yaml.Node) ([]byte, error) {
 	var sb strings.Builder
 	enc := yaml.NewEncoder(&sb)
@@ -149,6 +154,9 @@ func encodeYAML(doc *yaml.Node) ([]byte, error) {
 	return []byte(sb.String()), nil
 }
 
+// writeAtomic writes data to path atomically via a .tmp file rename.
+// When backup is true a timestamped backup copy is created if path already exists.
+// path is TrimSpace'd; returns an error when empty.
 func writeAtomic(path string, data []byte, backup bool) error {
 	p := strings.TrimSpace(path)
 	if p == "" {
@@ -176,6 +184,8 @@ func writeAtomic(path string, data []byte, backup bool) error {
 	return os.Rename(tmp, p)
 }
 
+// copyFile copies the file at src to dst, syncing the destination before returning.
+// src and dst must be non-empty readable/writable paths.
 func copyFile(src, dst string) error {
 	in, err := os.Open(src) // #nosec G304 -- admin tool reads user-provided file.
 	if err != nil {
@@ -196,6 +206,8 @@ func copyFile(src, dst string) error {
 
 // YAML helpers (order-preserving)
 
+// mappingGet looks up key in the YAML mapping node m and returns the associated value node.
+// Returns (nil, false) when m is nil, not a mapping, or key is absent.
 func mappingGet(m *yaml.Node, key string) (*yaml.Node, bool) {
 	if m == nil || m.Kind != yaml.MappingNode {
 		return nil, false
@@ -210,6 +222,8 @@ func mappingGet(m *yaml.Node, key string) (*yaml.Node, bool) {
 	return nil, false
 }
 
+// mappingSet upserts key → val in the YAML mapping node m, preserving existing order.
+// No-op when m is nil or not a mapping. val may be nil.
 func mappingSet(m *yaml.Node, key string, val *yaml.Node) {
 	if m == nil || m.Kind != yaml.MappingNode {
 		return
@@ -227,6 +241,9 @@ func mappingSet(m *yaml.Node, key string, val *yaml.Node) {
 	)
 }
 
+// providersMap returns (and lazily creates) the "providers" mapping node within doc.
+// doc must be a non-nil DocumentNode containing a root mapping. Returns an error when
+// the document structure is invalid or "providers" exists but is not a mapping.
 func providersMap(doc *yaml.Node) (*yaml.Node, error) {
 	if doc == nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0] == nil {
 		return nil, errors.New("invalid yaml doc")
@@ -246,6 +263,9 @@ func providersMap(doc *yaml.Node) (*yaml.Node, error) {
 	return pn, nil
 }
 
+// modelsMap returns (and lazily creates) the "models" mapping node within doc.
+// doc must be a non-nil DocumentNode containing a root mapping. Returns an error when
+// the document structure is invalid or "models" exists but is not a mapping.
 func modelsMap(doc *yaml.Node) (*yaml.Node, error) {
 	if doc == nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0] == nil {
 		return nil, errors.New("invalid yaml doc")
@@ -265,6 +285,9 @@ func modelsMap(doc *yaml.Node) (*yaml.Node, error) {
 	return mn, nil
 }
 
+// accessKeysSeq returns (and lazily creates) the "access_keys" sequence node within doc.
+// doc must be a non-nil DocumentNode containing a root mapping. Returns an error when
+// the document structure is invalid or "access_keys" exists but is not a sequence.
 func accessKeysSeq(doc *yaml.Node) (*yaml.Node, error) {
 	if doc == nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0] == nil {
 		return nil, errors.New("invalid yaml doc")
@@ -284,6 +307,9 @@ func accessKeysSeq(doc *yaml.Node) (*yaml.Node, error) {
 	return kn, nil
 }
 
+// validateKeysDoc validates the structure of a keys YAML document:
+// the root must be a mapping with a "providers" mapping and an optional "access_keys" sequence.
+// doc must be non-nil.
 func validateKeysDoc(doc *yaml.Node) error {
 	if _, err := providersMap(doc); err != nil {
 		return err
@@ -301,6 +327,8 @@ func validateKeysDoc(doc *yaml.Node) error {
 	return nil
 }
 
+// validateModelsDoc validates the structure of a models YAML document by round-tripping it
+// through the models.File type. doc must be non-nil.
 func validateModelsDoc(doc *yaml.Node) error {
 	if _, err := modelsMap(doc); err != nil {
 		return err

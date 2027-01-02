@@ -81,6 +81,10 @@ type CostResult struct {
 	TotalCost      float64
 }
 
+// LoadResolver loads pricing and optional override files and returns a Resolver.
+// pricePath is trimmed; an empty pricePath returns nil, nil (disabled).
+// overridesPath is trimmed; an empty overridesPath or a missing file is silently skipped.
+// Returns nil, nil when the price file is missing or has no entries.
 func LoadResolver(pricePath, overridesPath string) (*Resolver, error) {
 	pricePath = strings.TrimSpace(pricePath)
 	if pricePath == "" {
@@ -137,7 +141,11 @@ func LoadResolver(pricePath, overridesPath string) (*Resolver, error) {
 	return out, nil
 }
 
-// Compute requires a non-nil Resolver receiver.
+// Compute calculates the cost for a single request given usage counters.
+// Requires a non-nil Resolver receiver.
+// provider is lowercased and trimmed; model and key are trimmed internally.
+// usage may be nil (returns nil, false). usage keys "input_tokens", "output_tokens",
+// "cache_read_tokens", "cache_write_tokens" are expected to hold int or float64 values.
 func (r *Resolver) Compute(provider, key, model string, usage map[string]any) (*CostResult, bool) {
 	if usage == nil {
 		return nil, false

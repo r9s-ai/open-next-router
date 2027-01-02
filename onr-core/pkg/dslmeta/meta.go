@@ -105,6 +105,10 @@ type Meta struct {
 	requestRoot     map[string]any
 }
 
+// Clone returns a deep copy of src.
+// src may be nil; a fresh empty Meta is returned in that case.
+// RequestRoot (if already parsed) is copied via SetRequestRoot so the Once
+// guard fires immediately on the new instance.
 func Clone(src *Meta) *Meta {
 	if src == nil {
 		return &Meta{}
@@ -158,6 +162,9 @@ func (m *Meta) SetRequestRoot(root map[string]any) {
 	m.requestRootOnce.Do(func() {})
 }
 
+// parseRequestRoot parses body into a request-side root map.
+// body may be nil or empty (returns nil).
+// contentType is the raw Content-Type header value and may be empty.
 func parseRequestRoot(body []byte, contentType string) map[string]any {
 	return requestcanon.ParseRoot(body, contentType)
 }
@@ -170,6 +177,7 @@ func parseRequestRoot(body []byte, contentType string) map[string]any {
 // to know whether one was sent — upstreams split text-to-video and
 // image-to-video across different endpoints — and routing runs before
 // req_inline_file has had a chance to put the bytes in the root.
+// m must not be nil.
 func (m *Meta) RequestHasUploadedFile(field string) bool {
 	if m == nil || strings.TrimSpace(field) == "" {
 		return false
@@ -189,6 +197,8 @@ func (m *Meta) RequestHasUploadedFile(field string) bool {
 	return false
 }
 
+// cloneHeader returns a shallow copy of in with each value slice also copied.
+// in may be nil; nil is returned in that case.
 func cloneHeader(in http.Header) http.Header {
 	if in == nil {
 		return nil
@@ -202,6 +212,8 @@ func cloneHeader(in http.Header) http.Header {
 	return out
 }
 
+// cloneMap returns a shallow copy of in.
+// in may be nil; nil is returned in that case.
 func cloneMap(in map[string]any) map[string]any {
 	if in == nil {
 		return nil

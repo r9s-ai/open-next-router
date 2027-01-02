@@ -33,10 +33,15 @@ type proxyCtx struct {
 	reqTransform   *dslconfig.RequestTransform
 }
 
+// normalizeUpstreamBaseURL TrimSpaces raw and strips a trailing slash.
+// raw is the raw base URL value from the provider key or DSL config.
 func normalizeUpstreamBaseURL(raw string) string {
 	return strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
+// normalizeProviderLocation TrimSpaces and lowercases raw.
+// When defaultGlobal is true and raw is empty, returns "global".
+// raw is the provider key location or AWS region field; raw values are accepted.
 func normalizeProviderLocation(raw string, defaultGlobal bool) string {
 	location := strings.ToLower(strings.TrimSpace(raw))
 	if location == "" && defaultGlobal {
@@ -45,6 +50,9 @@ func normalizeProviderLocation(raw string, defaultGlobal bool) string {
 	return location
 }
 
+// credentialProjectIDFromFile reads a Google service-account JSON file and returns its project_id.
+// path is TrimSpace'd; returns ("", nil) when empty (credential file not configured).
+// Returns an error when the file cannot be read, is not valid JSON, or lacks project_id.
 func credentialProjectIDFromFile(path string) (string, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -68,6 +76,9 @@ func credentialProjectIDFromFile(path string) (string, error) {
 	return projectID, nil
 }
 
+// buildProxyCtx assembles a proxyCtx from the incoming Gin request and server configuration.
+// gc must be non-nil with a non-nil Request. provider and api must be non-empty strings (not TrimSpace'd here).
+// key fields are TrimSpace'd internally. c must be non-nil with Registry populated.
 func (c *Client) buildProxyCtx(gc *gin.Context, provider string, key ProviderKey, api string, stream bool) (*proxyCtx, error) {
 	start := time.Now()
 	pf, ok := c.Registry.GetProvider(provider)
@@ -160,6 +171,8 @@ func (c *Client) buildProxyCtx(gc *gin.Context, provider string, key ProviderKey
 	}, nil
 }
 
+// firstNonEmpty returns the first value in values that is non-empty after TrimSpace.
+// Returns "" when all values are empty or values is nil.
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {

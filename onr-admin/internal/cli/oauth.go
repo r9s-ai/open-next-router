@@ -101,21 +101,28 @@ func newOAuthRefreshTokenCmd() *cobra.Command {
 	return cmd
 }
 
+// pkceCodes holds the PKCE code_verifier and its derived code_challenge (SHA-256/base64url).
 type pkceCodes struct {
 	Verifier  string
 	Challenge string
 }
 
+// oauthCallback holds the query-string values received from the OAuth redirect callback.
 type oauthCallback struct {
 	Code  string
 	State string
 	Err   string
 }
 
+// oauthTokenResp is the minimal JSON shape of an OAuth token endpoint response.
 type oauthTokenResp struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+// oauthProviderProfile holds the resolved OAuth configuration for a known provider.
+// Flow is "auth_code" or "device_code". DeviceGrant is the device-code grant type URI
+// and is only used when Flow is "device_code". All string fields are raw; they are
+// TrimSpace'd by the calling functions.
 type oauthProviderProfile struct {
 	Flow          string
 	Name          string
@@ -132,6 +139,9 @@ type oauthProviderProfile struct {
 	DeviceGrant   string
 }
 
+// resolveOAuthProviderProfile returns the built-in OAuth profile for the given provider name.
+// provider is lowercased and TrimSpace'd internally. Defaults to "openai" when empty.
+// Returns an error for unrecognised providers.
 func resolveOAuthProviderProfile(provider string) (oauthProviderProfile, error) {
 	p := strings.ToLower(strings.TrimSpace(provider))
 	if p == "" {
@@ -261,6 +271,8 @@ func resolveOAuthProviderProfile(provider string) (oauthProviderProfile, error) 
 	}
 }
 
+// runOAuthRefreshTokenFlow executes the full OAuth refresh-token acquisition flow.
+// ctx must be non-nil. Dispatches to auth-code or device-code flow based on the profile.
 func runOAuthRefreshTokenFlow(ctx context.Context, opts oauthRefreshTokenOptions) (string, error) {
 	profile, err := validateAndResolveOAuthProfile(opts)
 	if err != nil {
@@ -272,6 +284,9 @@ func runOAuthRefreshTokenFlow(ctx context.Context, opts oauthRefreshTokenOptions
 	return runOAuthAuthCodeRefreshTokenFlow(ctx, opts, profile)
 }
 
+// runOAuthAuthCodeRefreshTokenFlow runs the authorization-code flow, starts a local callback
+// server, opens the browser, waits for the redirect, and exchanges the code for a refresh token.
+// ctx must be non-nil.
 func runOAuthAuthCodeRefreshTokenFlow(ctx context.Context, opts oauthRefreshTokenOptions, profile oauthProviderProfile) (string, error) {
 	authParams := cloneStringMap(profile.AuthParams)
 	cliAuthParams, err := parseOAuthAuthParams(opts.authParams)
@@ -401,6 +416,8 @@ func runOAuthAuthCodeRefreshTokenFlow(ctx context.Context, opts oauthRefreshToke
 	})
 }
 
+// validateAndResolveOAuthProfile validates the core fields in opts (callbackPort, timeout,
+// provider) and returns the resolved provider profile. Returns an error on invalid input.
 func validateAndResolveOAuthProfile(opts oauthRefreshTokenOptions) (oauthProviderProfile, error) {
 	if opts.callbackPort <= 0 {
 		return oauthProviderProfile{}, errors.New("callback-port must be > 0")
@@ -414,6 +431,7 @@ func validateAndResolveOAuthProfile(opts oauthRefreshTokenOptions) (oauthProvide
 	return resolveOAuthProviderProfile(opts.provider)
 }
 
+// oauthDeviceCodeResp is the JSON response from the device-code endpoint.
 type oauthDeviceCodeResp struct {
 	DeviceCode              string `json:"device_code"`
 	UserCode                string `json:"user_code"`
@@ -423,6 +441,7 @@ type oauthDeviceCodeResp struct {
 	Interval                int    `json:"interval"`
 }
 
+// oauthDeviceTokenResp is the JSON shape of a device-code token-poll response.
 type oauthDeviceTokenResp struct {
 	AccessToken      string  `json:"access_token"`
 	RefreshToken     string  `json:"refresh_token"`
@@ -432,6 +451,9 @@ type oauthDeviceTokenResp struct {
 	ErrorDescription string  `json:"error_description"`
 }
 
+// runOAuthDeviceCodeRefreshTokenFlow runs the device-code OAuth flow: requests a device code,
+// displays the verification URL, and polls until the user completes authorization.
+// ctx must be non-nil.
 func runOAuthDeviceCodeRefreshTokenFlow(ctx context.Context, opts oauthRefreshTokenOptions, profile oauthProviderProfile) (string, error) {
 	authParams := cloneStringMap(profile.AuthParams)
 	cliAuthParams, err := parseOAuthAuthParams(opts.authParams)
@@ -500,6 +522,10 @@ func runOAuthDeviceCodeRefreshTokenFlow(ctx context.Context, opts oauthRefreshTo
 	})
 }
 
+// requestOAuthDeviceCode sends a POST to deviceCodeURL to initiate device-code authorization.
+// ctx must be non-nil. deviceCodeURL, clientID, and scope are TrimSpace'd internally.
+// challenge is only included in the request when usePKCE is true.
+// params entries with empty TrimSpace'd keys are skipped.
 func requestOAuthDeviceCode(
 	ctx context.Context,
 	deviceCodeURL string,
@@ -554,6 +580,8 @@ func requestOAuthDeviceCode(
 	return dc, nil
 }
 
+// oauthDevicePollRequest holds the parameters for pollOAuthDeviceToken.
+// All string fields are raw; they are TrimSpace'd by the calling functions.
 type oauthDevicePollRequest struct {
 	Provider     string
 	TokenURL     string
@@ -569,6 +597,9 @@ type oauthDevicePollRequest struct {
 	TokenType    string
 }
 
+// pollOAuthDeviceToken polls the token endpoint at in.PollInterval until the user authorizes,
+// the token expires, or ctx is cancelled. Returns the refresh_token on success.
+// ctx must be non-nil.
 func pollOAuthDeviceToken(ctx context.Context, in oauthDevicePollRequest) (string, error) {
 	interval := 5 * time.Second
 	if in.PollInterval > 0 {
@@ -610,6 +641,10 @@ func pollOAuthDeviceToken(ctx context.Context, in oauthDevicePollRequest) (strin
 	}
 }
 
+// exchangeOAuthDeviceTokenOnce makes a single token-endpoint request and returns
+// (refresh_token, false, nil) on success, ("", true, nil) when the authorization is pending
+// (authorization_pending or slow_down errors), and ("", false, err) on terminal errors.
+// ctx must be non-nil.
 func exchangeOAuthDeviceTokenOnce(ctx context.Context, in oauthDevicePollRequest) (token string, shouldContinue bool, err error) {
 	form := url.Values{}
 	form.Set("grant_type", strings.TrimSpace(in.GrantType))
@@ -689,6 +724,10 @@ func exchangeOAuthDeviceTokenOnce(ctx context.Context, in oauthDevicePollRequest
 	return "", false, fmt.Errorf("device token endpoint failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
 }
 
+// startOAuthCallbackServer starts an HTTP server on the given port that handles
+// /auth/callback by sending the parsed query parameters to cbCh.
+// cbCh must be a buffered channel of at least capacity 1.
+// Returns the running server; the caller is responsible for Shutdown.
 func startOAuthCallbackServer(port int, cbCh chan<- oauthCallback) (*http.Server, error) {
 	addr := fmt.Sprintf(":%d", port)
 	var lc net.ListenConfig
@@ -725,6 +764,8 @@ func startOAuthCallbackServer(port int, cbCh chan<- oauthCallback) (*http.Server
 	return srv, nil
 }
 
+// waitOAuthCallback blocks until a callback arrives on cbCh or ctx is cancelled.
+// ctx must be non-nil.
 func waitOAuthCallback(ctx context.Context, cbCh <-chan oauthCallback) (oauthCallback, error) {
 	select {
 	case <-ctx.Done():
@@ -734,6 +775,8 @@ func waitOAuthCallback(ctx context.Context, cbCh <-chan oauthCallback) (oauthCal
 	}
 }
 
+// oauthAuthURLRequest holds the parameters needed to build an OAuth authorization URL.
+// All string fields are raw; they are TrimSpace'd by buildOAuthAuthURL.
 type oauthAuthURLRequest struct {
 	BaseURL       string
 	ClientID      string
@@ -746,6 +789,8 @@ type oauthAuthURLRequest struct {
 	Params        map[string]string
 }
 
+// oauthTokenExchangeRequest holds the parameters for exchangeOAuthRefreshToken.
+// All string fields are raw; they are TrimSpace'd by exchangeOAuthRefreshToken.
 type oauthTokenExchangeRequest struct {
 	TokenURL     string
 	ContentType  string
@@ -758,6 +803,8 @@ type oauthTokenExchangeRequest struct {
 	TokenBasic   bool
 }
 
+// exchangeOAuthRefreshToken exchanges an authorization code for a refresh token at the token
+// endpoint. Supports form and JSON content types. ctx must be non-nil.
 func exchangeOAuthRefreshToken(ctx context.Context, in oauthTokenExchangeRequest) (string, error) {
 	tokenURL := strings.TrimSpace(in.TokenURL)
 	if tokenURL == "" {
@@ -851,6 +898,8 @@ func exchangeOAuthRefreshToken(ctx context.Context, in oauthTokenExchangeRequest
 	return token, nil
 }
 
+// buildOAuthAuthURL constructs the OAuth authorization URL from the given request parameters.
+// in.BaseURL must be non-empty after TrimSpace; all other fields are TrimSpace'd internally.
 func buildOAuthAuthURL(in oauthAuthURLRequest) (string, error) {
 	b := strings.TrimSpace(in.BaseURL)
 	if b == "" {
@@ -891,6 +940,8 @@ func buildOAuthAuthURL(in oauthAuthURLRequest) (string, error) {
 	return u.String(), nil
 }
 
+// parseOAuthAuthParams parses a slice of "key=value" strings into a map.
+// Empty-after-trim values and entries with empty keys after trimming are skipped or return an error.
 func parseOAuthAuthParams(values []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, raw := range values {
@@ -911,6 +962,7 @@ func parseOAuthAuthParams(values []string) (map[string]string, error) {
 	return out, nil
 }
 
+// cloneStringMap returns a shallow copy of in. in may be nil (returns empty map).
 func cloneStringMap(in map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range in {
@@ -919,6 +971,7 @@ func cloneStringMap(in map[string]string) map[string]string {
 	return out
 }
 
+// firstNonEmpty returns the first value whose TrimSpace is non-empty, or "" when all are empty.
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
@@ -928,6 +981,9 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// oauthProviderClientSecretEnv constructs the environment variable name for a provider's
+// OAuth client secret (e.g. ONR_OAUTH_OPENAI_CLIENT_SECRET).
+// provider is uppercased and TrimSpace'd; non-alphanumeric characters are replaced with '_'.
 func oauthProviderClientSecretEnv(provider string) string {
 	p := strings.ToUpper(strings.TrimSpace(provider))
 	var b strings.Builder
@@ -945,6 +1001,8 @@ func oauthProviderClientSecretEnv(provider string) string {
 	return "ONR_OAUTH_" + b.String() + "_CLIENT_SECRET"
 }
 
+// generatePKCE generates a 64-byte random PKCE code_verifier and derives its
+// SHA-256/base64url code_challenge. Returns an error when the random source fails.
 func generatePKCE() (pkceCodes, error) {
 	verifier, err := randomURLSafe(64)
 	if err != nil {
@@ -955,6 +1013,8 @@ func generatePKCE() (pkceCodes, error) {
 	return pkceCodes{Verifier: verifier, Challenge: challenge}, nil
 }
 
+// randomURLSafe generates byteLen random bytes and returns them as a base64 RawURL-encoded string.
+// byteLen must be > 0. Returns an error when the system random source fails.
 func randomURLSafe(byteLen int) (string, error) {
 	buf := make([]byte, byteLen)
 	if _, err := rand.Read(buf); err != nil {
@@ -963,6 +1023,8 @@ func randomURLSafe(byteLen int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
+// openBrowser opens target in the system default browser using open/cmd start/xdg-open.
+// target is TrimSpace'd internally; returns an error when empty.
 func openBrowser(target string) error {
 	target = strings.TrimSpace(target)
 	if target == "" {
@@ -980,6 +1042,9 @@ func openBrowser(target string) error {
 	return cmd.Start()
 }
 
+// isLoopbackHost reports whether host resolves to a loopback address.
+// Accepts "localhost", "127.0.0.1", "::1", or any IP that net.IP.IsLoopback returns true for.
+// host is lowercased and TrimSpace'd internally.
 func isLoopbackHost(host string) bool {
 	h := strings.TrimSpace(strings.ToLower(host))
 	if h == "localhost" || h == "::1" || h == "127.0.0.1" {
@@ -989,6 +1054,8 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// printRefreshTokenNextSteps prints next-steps instructions to stderr including the masked token.
+// provider defaults to "openai" when empty after TrimSpace.
 func printRefreshTokenNextSteps(provider, token string) {
 	masked := maskToken(token)
 	p := strings.TrimSpace(provider)
@@ -1001,6 +1068,8 @@ func printRefreshTokenNextSteps(provider, token string) {
 	)
 }
 
+// maskToken returns a masked version of token showing the first 6 and last 4 characters.
+// Returns the token as-is when it is 10 characters or shorter (after TrimSpace).
 func maskToken(token string) string {
 	t := strings.TrimSpace(token)
 	if len(t) <= 10 {

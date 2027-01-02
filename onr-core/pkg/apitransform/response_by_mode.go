@@ -61,6 +61,10 @@ func MapResponseBodyByMode(mode string, body []byte) (map[string]any, string, er
 	return out, contentTypeJSON, nil
 }
 
+// MapResponseObjectByMode applies the shared resp_map transform for mode to an
+// already-parsed response object.
+// mode is not pre-normalized; NormalizeResponseMapMode is applied internally.
+// root may be nil; the selected transform receives it as-is.
 func MapResponseObjectByMode(mode string, root map[string]any) (map[string]any, error) {
 	fn, ok := responseMapModes[NormalizeResponseMapMode(mode)]
 	if !ok {
@@ -69,6 +73,8 @@ func MapResponseObjectByMode(mode string, root map[string]any) (map[string]any, 
 	return fn(root)
 }
 
+// unmarshalResponseBodyObject parses body as a JSON object.
+// body must be non-nil and contain a valid JSON object; returns an error otherwise.
 func unmarshalResponseBodyObject(body []byte) (map[string]any, error) {
 	var root map[string]any
 	if err := json.Unmarshal(body, &root); err != nil {

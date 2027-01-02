@@ -52,6 +52,10 @@ type parsedRequestBody struct {
 
 type Opt func(c *EstimateContext)
 
+// EstimateToken estimates the token count for body given model, api, and direction.
+// model is lowercased and trimmed internally. api is lowercased and trimmed internally.
+// body may be map[string]any, []byte, or string; other types are JSON-marshalled.
+// estimateDirection must be EstimateInput or EstimateOutput.
 func EstimateToken(model string, api string, body any, estimateDirection EstimateDirection) (int, error) {
 	return estimateTokenWithEncoder(model, api, body, estimateDirection, nil)
 }
@@ -86,6 +90,9 @@ func estimateTokenWithEncoder(model string, api string, body any, estimateDirect
 
 }
 
+// bodyMapFromAny tries to interpret body as a JSON object map.
+// Accepts map[string]any directly, or []byte/string values that JSON-decode to an object.
+// Returns nil, false for non-object values or unmarshal failures.
 func bodyMapFromAny(body any) (map[string]any, bool) {
 	switch v := body.(type) {
 	case map[string]any:
@@ -104,6 +111,11 @@ func bodyMapFromAny(body any) (map[string]any, bool) {
 	return nil, false
 }
 
+// Estimate returns token usage for the request/response pair described by in.
+// cfg may be nil (returns upstream usage as-is without estimation).
+// in.UpstreamUsage may be nil. in.RequestBody and in.ResponseBody may be nil or empty.
+// in.StreamTail, when non-empty, is used in place of in.ResponseBody for output estimation.
+// in.TokenEncoder may be nil (falls back to per-character heuristic).
 func Estimate(cfg *Config, in Input) Output {
 	u, stage := normalizeUpstreamUsage(in.UpstreamUsage)
 	// normalizeUpstreamUsage returns one of three states:
@@ -182,6 +194,9 @@ func Estimate(cfg *Config, in Input) Output {
 
 }
 
+// normalizeUpstreamUsage copies and normalizes upstream usage by promoting legacy
+// OpenAI token field names (PromptTokens, CompletionTokens) to canonical names.
+// u may be nil (returns nil, "").
 func normalizeUpstreamUsage(u *dslconfig.Usage) (*dslconfig.Usage, string) {
 	if u == nil {
 		return nil, ""
@@ -206,6 +221,8 @@ func normalizeUpstreamUsage(u *dslconfig.Usage) (*dslconfig.Usage, string) {
 	return &out, StageUpstream
 }
 
+// isAllZero reports whether all token counts in u are zero.
+// u may be nil (returns true).
 func isAllZero(u *dslconfig.Usage) bool {
 	if u == nil {
 		return true

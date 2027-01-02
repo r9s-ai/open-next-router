@@ -2,6 +2,11 @@ package dslmetadata
 
 import "strings"
 
+// SelectRoute finds the first route in routes that matches api and stream.
+// routes may be nil (returns false).
+// api is TrimSpace'd and lowercased internally; it must be non-empty after trimming.
+// A route whose Stream field is nil matches any stream value.
+// Routes are matched in order; the first match wins.
 func SelectRoute(routes []ProviderRoute, api string, stream bool) (ProviderRoute, bool) {
 	api = strings.ToLower(strings.TrimSpace(api))
 	if api == "" {
@@ -30,6 +35,11 @@ func SelectRoute(routes []ProviderRoute, api string, stream bool) (ProviderRoute
 	return ProviderRoute{}, false
 }
 
+// SelectRequestTransform returns the merged RequestTransform for api and stream.
+// cfg may be nil (returns false).
+// api is TrimSpace'd and lowercased internally; must be non-empty after trimming for a match.
+// defaults are always applied; the first matching entry in Matches is merged on top.
+// Returns false when no rules remain after merging.
 func SelectRequestTransform(cfg *ProviderRequest, api string, stream bool) (RequestTransform, bool) {
 	api = strings.ToLower(strings.TrimSpace(api))
 	if cfg == nil || api == "" {
@@ -56,6 +66,11 @@ func SelectRequestTransform(cfg *ProviderRequest, api string, stream bool) (Requ
 	return defaults, true
 }
 
+// SelectUsageFacts returns the usage facts for api and stream.
+// cfg may be nil (returns nil, false).
+// api is TrimSpace'd and lowercased internally; must be non-empty after trimming for a match.
+// defaults are prepended to the first matching entry in Matches; returns false when the
+// resulting list is empty.
 func SelectUsageFacts(cfg *ProviderUsageFacts, api string, stream bool) ([]UsageFact, bool) {
 	api = strings.ToLower(strings.TrimSpace(api))
 	if cfg == nil || api == "" {
@@ -82,6 +97,11 @@ func SelectUsageFacts(cfg *ProviderUsageFacts, api string, stream bool) ([]Usage
 	return defaults, true
 }
 
+// MergeRequestTransform merges override on top of defaults.
+// Both are normalized before merging; callers need not pre-normalize.
+// ModelMap entries in override add to / overwrite defaults.ModelMap.
+// JSONOps, ValidationRules, InlineFiles, and AfterReqMapJSONOps are appended in
+// defaults-first order.  ReqMapMode and ModelMap.DefaultExpr from override win when non-empty.
 func MergeRequestTransform(defaults, override RequestTransform) RequestTransform {
 	base := normalizeRequestTransform(defaults)
 	over := normalizeRequestTransform(override)
@@ -130,6 +150,7 @@ func MergeRequestTransform(defaults, override RequestTransform) RequestTransform
 	return normalizeRequestTransform(out)
 }
 
+// cloneStringMap returns a shallow copy of in.  Returns nil when in is empty.
 func cloneStringMap(in map[string]string) map[string]string {
 	if len(in) == 0 {
 		return nil
@@ -141,6 +162,8 @@ func cloneStringMap(in map[string]string) map[string]string {
 	return out
 }
 
+// cloneUsageFacts returns a copy of in with Attributes shallow-copied per entry.
+// Returns nil when in is empty.
 func cloneUsageFacts(in []UsageFact) []UsageFact {
 	if len(in) == 0 {
 		return nil

@@ -22,6 +22,9 @@ var semanticDirectiveMustBeRe = regexp.MustCompile(`:\s*[^\s]+\s+([a-z_][a-z0-9_
 var semanticUnsupportedModeRe = regexp.MustCompile(`unsupported\s+([a-z_][a-z0-9_]*)\s+mode\b`)
 var semanticUnsupportedDirectiveRe = regexp.MustCompile(`unsupported\s+([a-z_][a-z0-9_]*)\b`)
 
+// collectDiagnostics runs all three diagnostic passes (syntax, semantic-modes,
+// semantic) and deduplicates the results.
+// uri may be empty. text may be empty (returns nil from each pass).
 func collectDiagnostics(uri, text string) []Diagnostic {
 	out := make([]Diagnostic, 0, 8)
 	out = append(out, analyze(text)...)
@@ -30,6 +33,10 @@ func collectDiagnostics(uri, text string) []Diagnostic {
 	return dedupeDiagnostics(out)
 }
 
+// analyzeSemantic writes content to a temp file and runs dslconfig validation.
+// uri is used to detect config context (provider/mode/onr.conf) and copy peer
+// files; it may be empty.
+// text is TrimSpace'd before the empty check; may be empty (returns nil).
 func analyzeSemantic(uri, text string) []Diagnostic {
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -69,6 +76,9 @@ func analyzeSemantic(uri, text string) []Diagnostic {
 	return []Diagnostic{diagnosticFromSemanticMessage(text, msg)}
 }
 
+// analyzeSemanticModes checks static directive mode values in text without
+// performing full config validation.
+// text may be empty (returns nil).
 func analyzeSemanticModes(text string) []Diagnostic {
 	toks := lex(text)
 	if len(toks) == 0 {
@@ -138,6 +148,9 @@ func analyzeSemanticModes(text string) []Diagnostic {
 	return out
 }
 
+// isStatementStart reports whether the token at idx begins a new statement.
+// A statement starts at the beginning of the token stream or after {, }, or ;.
+// idx must be a valid index into toks (>= 0 and < len(toks)).
 func isStatementStart(toks []token, idx int) bool {
 	if idx == 0 {
 		return true
@@ -151,6 +164,9 @@ func isStatementStart(toks []token, idx int) bool {
 	}
 }
 
+// nextModeToken returns the first ident or string token at or after idx.
+// Stops and returns false when it reaches a statement boundary (; { } EOF).
+// idx may equal len(toks) (returns false).
 func nextModeToken(toks []token, idx int) (token, bool) {
 	for i := idx; i < len(toks); i++ {
 		switch toks[i].kind {
@@ -163,6 +179,8 @@ func nextModeToken(toks []token, idx int) (token, bool) {
 	return token{}, false
 }
 
+// normalizeModeToken returns the mode string from tok.
+// String tokens have surrounding quotes stripped; ident tokens are TrimSpace'd.
 func normalizeModeToken(tok token) string {
 	if tok.kind == tokString {
 		return strings.Trim(strings.TrimSpace(tok.text), "\"'")
@@ -170,10 +188,15 @@ func normalizeModeToken(tok token) string {
 	return strings.TrimSpace(tok.text)
 }
 
+// allowedModesForDirectiveInBlock returns a lowercase set of allowed static
+// mode values for directive d in block.
+// d and block are compared as-is against dslspec metadata.
 func allowedModesForDirectiveInBlock(d, block string) map[string]struct{} {
 	return setFromSlice(dslspec.ModesByDirectiveInBlock(d, block))
 }
 
+// setFromSlice converts a string slice to a lowercase set.
+// Values are lowercased and TrimSpace'd before insertion.
 func setFromSlice(v []string) map[string]struct{} {
 	out := make(map[string]struct{}, len(v))
 	for _, s := range v {
@@ -182,6 +205,13 @@ func setFromSlice(v []string) map[string]struct{} {
 	return out
 }
 
+// writeTempValidationFile creates a temp directory, writes content to the
+// appropriate temp file (using contextual peer-file copying when uri maps to a
+// known config role), and returns: the validation file path, a cleanup func,
+// a validation func, and any setup error.
+// uri may be empty (falls back to standalone file validation).
+// content must be the raw DSL text; it is not pre-trimmed here.
+// Callers must call the cleanup func when done, regardless of error.
 func writeTempValidationFile(uri, content string) (string, func(), func(string) error, error) {
 	dir, err := os.MkdirTemp("", "onr-lsp-*")
 	if err != nil {
@@ -216,6 +246,12 @@ func writeTempValidationFile(uri, content string) (string, func(), func(string) 
 	return p, cleanup, validate, nil
 }
 
+// writeContextualValidationFile copies peer config files from uri's real directory
+// into tempRoot and writes content to the appropriate role-relative temp path.
+// tempRoot must be an existing empty directory.
+// uri must be a file:// URI or absolute path; returns "", nil, false, nil when
+// the role cannot be determined.
+// content is the raw DSL text of the file being validated.
 func writeContextualValidationFile(tempRoot, uri, content string) (string, func(string) error, bool, error) {
 	actualPath, ok := filePathFromURI(uri)
 	if !ok {
@@ -305,6 +341,12 @@ func writeContextualValidationFile(tempRoot, uri, content string) (string, func(
 	}
 }
 
+// detectValidationContext infers the DSL config role and root directory from
+// an absolute file path.
+// actualPath must be an absolute path; it is filepath.Clean'd internally.
+// Returns role ("provider", "mode", "onr.conf", "providers.conf", or "")
+// and the root directory containing providers/ and modes/ directories.
+// Returns "", "" when the role cannot be determined.
 func detectValidationContext(actualPath string) (string, string) {
 	p := filepath.Clean(strings.TrimSpace(actualPath))
 	if p == "" {
@@ -326,6 +368,9 @@ func detectValidationContext(actualPath string) (string, string) {
 	}
 }
 
+// filePathFromURI converts a file:// URI or absolute path to a filesystem path.
+// uri may be empty (returns "", false).
+// Returns "", false for non-file URIs and relative paths.
 func filePathFromURI(uri string) (string, bool) {
 	if strings.TrimSpace(uri) == "" {
 		return "", false
@@ -343,6 +388,9 @@ func filePathFromURI(uri string) (string, bool) {
 	return "", false
 }
 
+// copyFileIfExists copies src to dst, creating parent directories as needed.
+// Returns nil when src does not exist.
+// src and dst must be absolute paths.
 func copyFileIfExists(src, dst string) error {
 	b, err := os.ReadFile(src)
 	if err != nil {
@@ -360,6 +408,9 @@ func copyFileIfExists(src, dst string) error {
 	return nil
 }
 
+// copyDirIfExists recursively copies all files from srcDir to dstDir.
+// Returns nil when srcDir does not exist or is not a directory.
+// srcDir and dstDir must be absolute paths.
 func copyDirIfExists(srcDir, dstDir string) error {
 	info, err := os.Stat(srcDir)
 	if err != nil {
@@ -394,6 +445,10 @@ func copyDirIfExists(srcDir, dstDir string) error {
 	})
 }
 
+// validationFilename returns a .conf filename suitable for temp-file validation.
+// It prefers a provider name extracted from content, then one inferred from uri,
+// then falls back to "untitled.conf".
+// uri and content may be empty.
 func validationFilename(uri, content string) string {
 	providerName := extractProviderName(content)
 	if providerName == "" {
@@ -410,6 +465,9 @@ func validationFilename(uri, content string) string {
 	return providerName
 }
 
+// documentHasProvider reports whether content declares a provider block whose
+// name matches the filename inferred from uri.
+// uri and content may be empty (returns false, nil).
 func documentHasProvider(uri, content string) (bool, error) {
 	_, hasProvider, err := dslconfig.FindProviderNameOptional(providerNameFromURI(uri), content)
 	if err != nil {
@@ -418,6 +476,9 @@ func documentHasProvider(uri, content string) (bool, error) {
 	return hasProvider, nil
 }
 
+// extractProviderName extracts the first provider name string literal from content
+// using a regex. Returns "" when no provider block is found.
+// content may be empty.
 func extractProviderName(content string) string {
 	m := providerNameRe.FindStringSubmatch(content)
 	if len(m) == 2 {
@@ -426,6 +487,8 @@ func extractProviderName(content string) string {
 	return ""
 }
 
+// providerNameFromURI extracts the base filename (without extension) from uri.
+// uri may be a file:// URI or a bare path; returns "" when uri is empty.
 func providerNameFromURI(uri string) string {
 	if uri == "" {
 		return ""
@@ -439,6 +502,8 @@ func providerNameFromURI(uri string) string {
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
+// dedupeDiagnostics removes diagnostics with identical (line, col, message) tuples.
+// in may be nil or empty (returns in unchanged).
 func dedupeDiagnostics(in []Diagnostic) []Diagnostic {
 	if len(in) <= 1 {
 		return in
@@ -456,6 +521,9 @@ func dedupeDiagnostics(in []Diagnostic) []Diagnostic {
 	return out
 }
 
+// newDiagnostic constructs a Diagnostic with severity 1 (error) at the given
+// zero-based line and col, spanning one character.
+// line and col must be >= 0.
 func newDiagnostic(line, col int, msg string) Diagnostic {
 	return Diagnostic{
 		Range: Range{
@@ -468,6 +536,7 @@ func newDiagnostic(line, col int, msg string) Diagnostic {
 	}
 }
 
+// max returns the larger of a and b.
 func max(a, b int) int {
 	if a > b {
 		return a
@@ -475,6 +544,10 @@ func max(a, b int) int {
 	return b
 }
 
+// diagnosticFromSemanticMessage creates a Diagnostic from a semantic message,
+// attempting to position it at the relevant directive in text.
+// Falls back to position (0,0) when no directive can be identified.
+// text may be empty; msg must be non-empty.
 func diagnosticFromSemanticMessage(text, msg string) Diagnostic {
 	if line, col, ok := semanticDirectivePosition(text, msg); ok {
 		return newDiagnostic(line, col, msg)
@@ -482,6 +555,10 @@ func diagnosticFromSemanticMessage(text, msg string) Diagnostic {
 	return newDiagnostic(0, 0, msg)
 }
 
+// semanticDirectivePosition extracts a directive name from msg and finds its
+// first occurrence in text.
+// text may be empty (returns 0, 0, false).
+// msg is lowercased and matched via regex to extract the directive name.
 func semanticDirectivePosition(text, msg string) (int, int, bool) {
 	directive := semanticDirectiveFromMessage(msg)
 	if directive == "" {
@@ -490,6 +567,12 @@ func semanticDirectivePosition(text, msg string) (int, int, bool) {
 	return semanticDirectivePositionWithScope(text, directive, "")
 }
 
+// semanticDirectivePositionWithScope finds the first occurrence of directive in
+// text that matches the block inferred from scope.
+// text may be empty (returns 0, 0, false).
+// directive must be a non-empty DSL keyword.
+// scope is a dotted path used to infer the containing block; may be empty
+// (matches any block).
 func semanticDirectivePositionWithScope(text, directive, scope string) (int, int, bool) {
 	blockHint := blockHintFromScope(scope)
 	toks := lex(text)
@@ -536,6 +619,9 @@ func semanticDirectivePositionWithScope(text, directive, scope string) (int, int
 	return 0, 0, false
 }
 
+// blockHintFromScope infers the DSL block name from a dotted scope path.
+// scope is TrimSpace'd; returns "" when empty or no block can be identified.
+// Checks for special patterns (e.g. ".auth.oauth") before walking segments.
 func blockHintFromScope(scope string) string {
 	s := strings.TrimSpace(scope)
 	if s == "" {
@@ -554,6 +640,8 @@ func blockHintFromScope(scope string) string {
 	return ""
 }
 
+// scopeSegmentBase strips an array index suffix (e.g. "[0]") from a scope segment.
+// seg is TrimSpace'd internally.
 func scopeSegmentBase(seg string) string {
 	s := strings.TrimSpace(seg)
 	if i := strings.IndexByte(s, '['); i >= 0 {
@@ -562,6 +650,9 @@ func scopeSegmentBase(seg string) string {
 	return s
 }
 
+// semanticDirectiveFromMessage extracts a directive name from a semantic
+// validation message using regex matching.
+// msg is lowercased before matching; returns "" when no directive is found.
 func semanticDirectiveFromMessage(msg string) string {
 	if m := semanticDirectiveMustBeRe.FindStringSubmatch(strings.ToLower(msg)); len(m) == 2 {
 		return strings.TrimSpace(m[1])

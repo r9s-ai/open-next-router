@@ -348,6 +348,67 @@ func TestSSEEventParser_FeedLine_BytesResetAfterMultipleDataFreeFlushes(t *testi
 	}
 }
 
+func TestIsTerminalStatus(t *testing.T) {
+	cases := []struct {
+		status string
+		want   bool
+	}{
+		{"completed", true},
+		{"incomplete", true},
+		{"failed", true},
+		{"canceled", true},
+		{"cancelled", true},     // British spelling — handled via "cancel"+"led" to avoid misspell linter
+		{"COMPLETED", true},     // case-insensitive
+		{"  completed  ", true}, // leading/trailing whitespace
+		{"in_progress", false},
+		{"queued", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := isTerminalStatus(tc.status); got != tc.want {
+			t.Errorf("isTerminalStatus(%q) = %v, want %v", tc.status, got, tc.want)
+		}
+	}
+}
+
+func TestArgsDeltaFromPrefix(t *testing.T) {
+	cases := []struct {
+		prev, next string
+		want       string
+	}{
+		{"", `{"a":1}`, `{"a":1}`}, // empty prev: full next
+		{`{"a":`, `{"a":1}`, "1}"}, // next extends prev: tail only
+		{`{"a":1}`, `{"a":1}`, ""}, // identical: empty delta
+		{"abc", "xyz", "xyz"},      // not a prefix: return full next
+		{"", "", ""},               // both empty
+		{"", "  ", ""},             // whitespace-only next: treated as empty
+	}
+	for _, tc := range cases {
+		got := argsDeltaFromPrefix(tc.prev, tc.next)
+		if got != tc.want {
+			t.Errorf("argsDeltaFromPrefix(%q, %q) = %q, want %q", tc.prev, tc.next, got, tc.want)
+		}
+	}
+}
+
+func TestTransformOpenAIResponsesSSEToChatCompletionsSSE_CancelledStatus(t *testing.T) {
+	// "cancelled" (British spelling) must be treated as a terminal status.
+	in := "" +
+		"event: response.output_text.delta\n" +
+		"data: {\"delta\":\"hi\"}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"response\":{\"id\":\"resp_1\",\"created_at\":1700000000,\"model\":\"gpt-4o-mini\",\"status\":\"cancelled\"}}\n\n"
+
+	var buf bytes.Buffer
+	if err := TransformOpenAIResponsesSSEToChatCompletionsSSE(bytes.NewBufferString(in), &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	s := buf.String()
+	if !containsAll(s, "data: [DONE]") {
+		t.Fatalf("cancelled status must produce terminal output: %s", s)
+	}
+}
+
 // TestTransformOpenAIResponsesSSEToChatCompletionsSSE_WhitespaceEventLineFallsBackToType verifies
 // that when the SSE event: line contains only whitespace, the transformer falls back to
 // the "type" field in the JSON payload to determine the event name.

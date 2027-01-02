@@ -20,6 +20,7 @@ type UpstreamResponseError struct {
 	Message string
 }
 
+// Error implements the error interface. e must be non-nil.
 func (e *UpstreamResponseError) Error() string {
 	return fmt.Sprintf("upstream response error: %s", e.Message)
 }
@@ -51,6 +52,7 @@ type RequestMappingError struct {
 	Message string
 }
 
+// Error implements the error interface. e must be non-nil.
 func (e *RequestMappingError) Error() string {
 	return e.Message
 }

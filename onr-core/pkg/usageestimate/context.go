@@ -118,12 +118,18 @@ type EstimateContext struct {
 	OverHeadItems map[OverHeadItemKind]int
 }
 
+// NewEstimateContext initializes an EstimateContext for the given model, api, and direction.
+// modelName is lowercased and trimmed internally. api is stored as-is; normalize with normalizeAPI before comparisons.
+// estimateDirection must be EstimateInput or EstimateOutput.
 func NewEstimateContext(modelName, api string, estimateDirection EstimateDirection) *EstimateContext {
 	name := strings.TrimSpace(strings.ToLower(modelName))
 	c := &EstimateContext{API: api, Model: name, Direction: estimateDirection}
 	return c
 
 }
+
+// AddOverHead increments the overhead counter for kind by num.
+// ectx must be non-nil; num may be any integer (typically positive).
 func (ectx *EstimateContext) AddOverHead(kind OverHeadItemKind, num int) {
 	if ectx.OverHeadItems == nil {
 		ectx.OverHeadItems = make(map[OverHeadItemKind]int)

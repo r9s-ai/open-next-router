@@ -15,12 +15,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// newAccessKeyCmd returns a non-nil access-key command grouping create/list/revoke/rotate/migrate.
 func newAccessKeyCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "access-key", Short: "Manage Redis-backed client access keys"}
 	cmd.AddCommand(newAccessKeyCreateCmd(), newAccessKeyListCmd(), newAccessKeyRevokeCmd(), newAccessKeyRotateCmd(), newAccessKeyMigrateCmd())
 	return cmd
 }
 
+// accessKeyOptions holds the parsed flags shared across access-key subcommands.
 type accessKeyOptions struct {
 	cfgPath     string
 	name        string
@@ -28,6 +30,7 @@ type accessKeyOptions struct {
 	subjectID   string
 }
 
+// newAccessKeyCreateCmd returns a non-nil access-key create command.
 func newAccessKeyCreateCmd() *cobra.Command {
 	opts := accessKeyOptions{cfgPath: "onr.yaml", subjectType: "api_key"}
 	cmd := &cobra.Command{Use: "create", Short: "Create a Redis-backed client access key", RunE: func(cmd *cobra.Command, args []string) error {
@@ -54,6 +57,7 @@ func newAccessKeyCreateCmd() *cobra.Command {
 	return cmd
 }
 
+// newAccessKeyListCmd returns a non-nil access-key list command.
 func newAccessKeyListCmd() *cobra.Command {
 	opts := accessKeyOptions{cfgPath: "onr.yaml"}
 	cmd := &cobra.Command{Use: "list", Short: "List Redis-backed client access keys", RunE: func(cmd *cobra.Command, args []string) error {
@@ -76,6 +80,7 @@ func newAccessKeyListCmd() *cobra.Command {
 	return cmd
 }
 
+// newAccessKeyRevokeCmd returns a non-nil access-key revoke command.
 func newAccessKeyRevokeCmd() *cobra.Command {
 	opts := accessKeyOptions{cfgPath: "onr.yaml"}
 	cmd := &cobra.Command{Use: "revoke", Short: "Revoke a Redis-backed client access key", RunE: func(cmd *cobra.Command, args []string) error {
@@ -93,6 +98,7 @@ func newAccessKeyRevokeCmd() *cobra.Command {
 	return cmd
 }
 
+// newAccessKeyRotateCmd returns a non-nil access-key rotate command.
 func newAccessKeyRotateCmd() *cobra.Command {
 	opts := accessKeyOptions{cfgPath: "onr.yaml"}
 	cmd := &cobra.Command{Use: "rotate", Short: "Rotate a Redis-backed client access key", RunE: func(cmd *cobra.Command, args []string) error {
@@ -115,6 +121,8 @@ func newAccessKeyRotateCmd() *cobra.Command {
 	return cmd
 }
 
+// newAccessKeyMigrateCmd returns a non-nil access-key migrate command that
+// imports access keys from a keys.yaml file into Redis.
 func newAccessKeyMigrateCmd() *cobra.Command {
 	var cfgPath, keysPath string
 	var dryRun bool
@@ -156,6 +164,9 @@ func newAccessKeyMigrateCmd() *cobra.Command {
 	return cmd
 }
 
+// addAccessKeyFlags registers the shared --config and --name flags on cmd, and
+// optionally the --subject-type/--subject-id flags when subject is true.
+// cmd and opts must be non-nil.
 func addAccessKeyFlags(cmd *cobra.Command, opts *accessKeyOptions, subject bool) {
 	cmd.Flags().StringVar(&opts.cfgPath, "config", opts.cfgPath, "config yaml path")
 	cmd.Flags().StringVar(&opts.name, "name", "", "access key name")
@@ -165,6 +176,9 @@ func addAccessKeyFlags(cmd *cobra.Command, opts *accessKeyOptions, subject bool)
 	}
 }
 
+// openControlPlane trims cfgPath and loads the config. Redis must be enabled.
+// Success gives the caller a non-nil client to close. The first command
+// checks connectivity because controlplane.New only initializes the client.
 func openControlPlane(cfgPath string) (*controlplane.Client, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {

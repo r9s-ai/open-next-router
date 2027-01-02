@@ -21,6 +21,10 @@ import (
 	"github.com/r9s-ai/open-next-router/onr/internal/logx"
 )
 
+// handleNonStreamResponse reads the full upstream response body, applies response transforms,
+// extracts usage/cost metrics, and writes the final response to gc.
+// c must be non-nil. gc must be non-nil. pf, m, and resp must be valid (from buildProxyCtx/doUpstreamRequest).
+// respDir may be nil. reqBody may be empty.
 func (c *Client) handleNonStreamResponse(
 	gc *gin.Context,
 	provider string,
@@ -200,6 +204,9 @@ func mapNonStreamResponse(ctx context.Context, respBody []byte, resp *http.Respo
 	return nil, outObj, outCT, true, nil
 }
 
+// shouldCollectSSE reports whether the response body should be collected from SSE
+// and merged into a single JSON object before mapping.
+// respDir and resp may be nil (returns false).
 func shouldCollectSSE(respDir *dslconfig.ResponseDirective, resp *http.Response) bool {
 	if respDir == nil || strings.TrimSpace(respDir.SSECollectMode) == "" || resp == nil {
 		return false
@@ -208,6 +215,9 @@ func shouldCollectSSE(respDir *dslconfig.ResponseDirective, resp *http.Response)
 	return strings.Contains(upstreamCT, "text/event-stream")
 }
 
+// applyNonStreamResponseJSONOps applies JSON field operations (json_del/json_set/json_rename)
+// to the response body. No-ops when ops is empty or the body is not JSON.
+// meta must be non-nil. respOutObj, respOutBody, and resp are from the non-stream response path.
 func applyNonStreamResponseJSONOps(
 	respOutObj map[string]any,
 	respOutBody []byte,
@@ -256,6 +266,9 @@ func applyNonStreamResponseJSONOps(
 	return respOutBody, outCT, true, nil
 }
 
+// copyHeadersToClient copies upstream response headers to gc's response writer.
+// Content-Length is always dropped. Content-Encoding is dropped when didTransform is true
+// (because the body was decoded and re-encoded). gc must be non-nil.
 func copyHeadersToClient(gc *gin.Context, hdr http.Header, didTransform bool) {
 	for k, vs := range hdr {
 		if len(vs) == 0 {
@@ -286,6 +299,7 @@ func copyHeadersToClient(gc *gin.Context, hdr http.Header, didTransform bool) {
 // The gate reads the client's original request, not the mapped upstream one: a
 // provider that always returns links has no field to carry the caller's choice
 // of response format.
+// c must not be nil.
 func (c *Client) applyResponseInlineURL(
 	gc *gin.Context,
 	root map[string]any,

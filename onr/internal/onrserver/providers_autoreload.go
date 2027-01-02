@@ -130,6 +130,8 @@ func installProvidersAutoReload(cfg *config.Config, reg *dslconfig.Registry, mu 
 	}), nil
 }
 
+// shouldTriggerProviderReload reports whether an fsnotify event should schedule a provider reload.
+// Hidden files (base name starting with ".") and events with no meaningful op flags are excluded.
 func shouldTriggerProviderReload(evt fsnotify.Event) bool {
 	if strings.TrimSpace(evt.Name) == "" {
 		return false
@@ -141,6 +143,8 @@ func shouldTriggerProviderReload(evt fsnotify.Event) bool {
 	return !strings.HasPrefix(base, ".")
 }
 
+// addWatchRecursive adds root and all descendant directories to watcher.
+// watcher must be non-nil. root must be a valid, accessible directory path.
 func addWatchRecursive(watcher *fsnotify.Watcher, root string) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

@@ -33,7 +33,9 @@ type Router struct {
 	nextIdx map[string]int
 }
 
-// NewRouter returns a non-nil router.
+// NewRouter returns a non-nil router seeded with the given model→route mapping.
+// routes may be nil or empty (produces an empty router). Map keys are normalized
+// (trimmed); empty keys and routes with no providers are silently dropped.
 func NewRouter(routes map[string]Route) *Router {
 	out := &Router{
 		routes:  map[string]Route{},
@@ -50,6 +52,7 @@ func NewRouter(routes map[string]Route) *Router {
 }
 
 // Models requires a non-nil Router receiver.
+// It returns a sorted slice of all configured model IDs (already normalized/trimmed).
 func (r *Router) Models() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -62,6 +65,9 @@ func (r *Router) Models() []string {
 }
 
 // NextProvider requires a non-nil Router receiver.
+// modelID is normalized (trimmed) before lookup; raw (untrimmed) value is accepted.
+// Returns the next provider name in round-robin order, or "", false when the model
+// is unknown or has no configured providers.
 func (r *Router) NextProvider(modelID string) (string, bool) {
 	id := normalizeModelID(modelID)
 	if id == "" {
@@ -90,10 +96,15 @@ func (r *Router) NextProvider(modelID string) (string, bool) {
 	}
 }
 
+// ToOpenAIList returns an OpenAI-compatible model list object with created=0.
+// Requires a non-nil Router receiver.
 func (r *Router) ToOpenAIList() map[string]any {
 	return r.ToOpenAIListAt(0)
 }
 
+// ToOpenAIListAt returns an OpenAI-compatible model list object using createdAtUnix as the
+// "created" timestamp for each model entry. createdAtUnix <= 0 is clamped to 0.
+// Requires a non-nil Router receiver.
 func (r *Router) ToOpenAIListAt(createdAtUnix int64) map[string]any {
 	created := createdAtUnix
 	if created <= 0 {
@@ -113,7 +124,9 @@ func (r *Router) ToOpenAIListAt(createdAtUnix int64) map[string]any {
 	}
 }
 
-// Load reads a model routing file. If the file does not exist, returns an empty router and nil error.
+// Load reads a model routing file from path and returns a Router.
+// path is trimmed internally; an empty path returns an empty router without error.
+// If the file does not exist, returns an empty router and nil error.
 func Load(path string) (*Router, error) {
 	p := strings.TrimSpace(path)
 	if p == "" {

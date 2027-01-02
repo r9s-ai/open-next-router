@@ -12,11 +12,22 @@ const (
 	maxIncludeDepth = 20
 )
 
+// preprocessIncludes expands all include directives in content recursively.
+// rootPath is the absolute path of the file that owns content; it is used to
+// resolve relative include paths and detect cycles.
+// rootPath must be non-empty and already cleaned.
+// content must be the raw text of rootPath (not pre-processed).
+// Returns the expanded text with all include statements replaced by their contents.
 func preprocessIncludes(rootPath string, content string) (string, error) {
 	visited := map[string]bool{}
 	return preprocessIncludesInner(rootPath, content, visited, 0)
 }
 
+// preprocessIncludesInner is the recursive implementation of preprocessIncludes.
+// path is the absolute file path of the current file being processed.
+// content is the raw text of path.
+// visited tracks files currently on the call stack to detect cycles; must be non-nil.
+// depth is the current recursion depth; must be >= 0; errors when it exceeds maxIncludeDepth.
 func preprocessIncludesInner(path string, content string, visited map[string]bool, depth int) (string, error) {
 	if depth > maxIncludeDepth {
 		return "", fmt.Errorf("include depth exceeded (%d) at %q", maxIncludeDepth, path)
@@ -75,6 +86,12 @@ func preprocessIncludesInner(path string, content string, visited map[string]boo
 	return out.String(), nil
 }
 
+// parseIncludePath parses the path token(s) of an include directive and the
+// trailing semicolon.
+// s must be non-nil and positioned immediately after the include keyword.
+// content is the full source text; used for raw-token position slicing.
+// first is the first non-trivia token after "include".
+// Returns the unquoted, TrimSpace'd include path, the semicolon token, and any error.
 func parseIncludePath(s *scanner, content string, first token) (string, token, error) {
 	if first.kind == tokEOF {
 		return "", token{}, s.errAt(first, "unexpected EOF after include")
@@ -103,6 +120,11 @@ func parseIncludePath(s *scanner, content string, first token) (string, token, e
 	}
 }
 
+// expandIncludeTargets resolves includePath relative to basePath and returns
+// sorted absolute file paths that should be included.
+// basePath must be an absolute path of the including file.
+// includePath may be absolute, relative, or contain glob patterns (*?[).
+// Directory targets are expanded to their sorted *.conf children.
 func expandIncludeTargets(basePath string, includePath string) ([]string, error) {
 	full := strings.TrimSpace(includePath)
 	if full == "" {
@@ -148,6 +170,8 @@ func expandIncludeTargets(basePath string, includePath string) ([]string, error)
 	return []string{full}, nil
 }
 
+// expandIncludeDir returns sorted absolute paths of all *.conf files in dir.
+// dir must be an existing directory path.
 func expandIncludeDir(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -164,10 +188,15 @@ func expandIncludeDir(dir string) ([]string, error) {
 	return files, nil
 }
 
+// hasGlobPattern reports whether path contains any glob metacharacter (*?[).
 func hasGlobPattern(path string) bool {
 	return strings.ContainsAny(path, "*?[")
 }
 
+// unquoteString removes surrounding single or double quotes from raw and
+// unescapes \\ \n \t and the quote character itself.
+// raw must have at least 2 characters and matching opening/closing quotes;
+// otherwise raw is returned as-is.
 func unquoteString(raw string) string {
 	if len(raw) < 2 {
 		return raw

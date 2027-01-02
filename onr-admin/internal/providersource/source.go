@@ -23,6 +23,9 @@ type Target struct {
 	IsFile bool
 }
 
+// Resolve determines the Info for the provider source at path by inspecting the filesystem.
+// Returns the editable path/file based on whether path is a dir, single DSL file, or composite
+// file with includes. path is TrimSpace'd; returns an error when empty or unreadable.
 func Resolve(path string) (Info, error) {
 	p := strings.TrimSpace(path)
 	if p == "" {
@@ -108,6 +111,9 @@ func Resolve(path string) (Info, error) {
 	}, nil
 }
 
+// discoverIncludedProviderDirs finds all unique directories that contain provider-defining
+// files included by the DSL file at path with the given content. Returns them sorted.
+// path must be non-empty.
 func discoverIncludedProviderDirs(path string, content string) ([]string, error) {
 	files, err := dslconfig.ListIncludedFiles(path, content)
 	if err != nil {
@@ -134,6 +140,9 @@ func discoverIncludedProviderDirs(path string, content string) ([]string, error)
 	return out, nil
 }
 
+// ResolveProviderTarget determines the Target file path for writing or reading provider content.
+// Searches source.EditablePath first, then source.SourcePath and its includes.
+// provider is normalised via dslconfig.NormalizeProviderName; returns an error when empty.
 func ResolveProviderTarget(source Info, provider string) (Target, error) {
 	name := dslconfig.NormalizeProviderName(provider)
 	if strings.TrimSpace(name) == "" {
@@ -209,6 +218,8 @@ func ResolveProviderTarget(source Info, provider string) (Target, error) {
 	return Target{Path: source.SourcePath, IsFile: true}, nil
 }
 
+// looksLikeDSLFilePath reports whether path has a ".conf" extension (case-insensitive).
+// path is TrimSpace'd internally.
 func looksLikeDSLFilePath(path string) bool {
 	return strings.EqualFold(filepath.Ext(strings.TrimSpace(path)), ".conf")
 }

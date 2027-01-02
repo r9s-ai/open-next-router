@@ -48,6 +48,11 @@ type accessArchiveFile struct {
 	when time.Time
 }
 
+// NewAccessRotateWriter opens (or creates) the log file at opts.Path and
+// returns a writer that rotates by size and by calendar day.
+// opts.Path must be non-empty; opts.MaxSizeMB must be > 0;
+// opts.MaxBackups must be > 0; opts.MaxAgeDays must be >= 0.
+// opts.Now may be nil (falls back to time.Now).
 func NewAccessRotateWriter(opts AccessLogRotateOptions) (*AccessRotateWriter, error) {
 	path := strings.TrimSpace(opts.Path)
 	if path == "" {
@@ -134,6 +139,11 @@ func (w *AccessRotateWriter) Close() error {
 	return err
 }
 
+// rotateIfNeededLocked checks whether a rotation is required (day boundary or
+// size limit) and triggers rotateLocked when needed.
+// incomingBytes is the byte count of the write that is about to happen; must be >= 0.
+// Must be called with w.mu held.
+// w must not be nil.
 func (w *AccessRotateWriter) rotateIfNeededLocked(incomingBytes int) error {
 	now := w.now().In(time.Local)
 	needDayRotate := dayKey(now) != w.currentDay
@@ -144,6 +154,10 @@ func (w *AccessRotateWriter) rotateIfNeededLocked(incomingBytes int) error {
 	return w.rotateLocked(now)
 }
 
+// rotateLocked renames the active log file to an archive path derived from
+// now, optionally compresses it, and re-opens the active file.
+// Must be called with w.mu held.
+// w must not be nil.
 func (w *AccessRotateWriter) rotateLocked(now time.Time) error {
 	if w.f != nil {
 		if err := w.f.Close(); err != nil {
@@ -178,6 +192,9 @@ func (w *AccessRotateWriter) rotateLocked(now time.Time) error {
 	return nil
 }
 
+// reopenActiveLocked opens (or creates) the active log file and updates the
+// receiver's size and day-key fields. Must be called with w.mu held.
+// w must not be nil.
 func (w *AccessRotateWriter) reopenActiveLocked(now time.Time) error {
 	f, size, err := openActiveLogFile(w.path)
 	if err != nil {
@@ -189,6 +206,9 @@ func (w *AccessRotateWriter) reopenActiveLocked(now time.Time) error {
 	return nil
 }
 
+// cleanupArchivesLocked removes archive files that exceed maxBackups or
+// maxAgeDays. Must be called with w.mu held.
+// w must not be nil.
 func (w *AccessRotateWriter) cleanupArchivesLocked(now time.Time) error {
 	files, err := w.listArchiveFilesLocked()
 	if err != nil {
@@ -218,6 +238,9 @@ func (w *AccessRotateWriter) cleanupArchivesLocked(now time.Time) error {
 	return nil
 }
 
+// listArchiveFilesLocked lists archive files in the writer's directory,
+// sorted newest-first. Must be called with w.mu held.
+// w must not be nil.
 func (w *AccessRotateWriter) listArchiveFilesLocked() ([]accessArchiveFile, error) {
 	entries, err := os.ReadDir(w.dir)
 	if err != nil {
@@ -250,6 +273,9 @@ func (w *AccessRotateWriter) listArchiveFilesLocked() ([]accessArchiveFile, erro
 	return files, nil
 }
 
+// openActiveLogFile opens path in append mode (creating it if needed) and
+// returns the file, its current size in bytes, and any error.
+// path must be non-empty.
 func openActiveLogFile(path string) (*os.File, int64, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -263,6 +289,8 @@ func openActiveLogFile(path string) (*os.File, int64, error) {
 	return f, st.Size(), nil
 }
 
+// compressArchiveFile gzip-compresses path to path+".gz" and removes the
+// original. path must be non-empty and refer to an existing, non-directory file.
 func compressArchiveFile(path string) error {
 	src, err := os.Open(path)
 	if err != nil {
@@ -301,6 +329,8 @@ func compressArchiveFile(path string) error {
 	return os.Remove(path)
 }
 
+// dayKey returns a "YYYYMMDD" string for ts in local time, used to detect
+// calendar-day boundaries for log rotation.
 func dayKey(ts time.Time) string {
 	return ts.In(time.Local).Format("20060102")
 }

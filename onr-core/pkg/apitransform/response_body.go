@@ -9,6 +9,10 @@ import (
 )
 
 // DecodeResponseBody decodes an upstream response body based on Content-Encoding.
+// body may be nil or empty; contentEncoding is not pre-trimmed (TrimSpace is applied internally).
+// Returns (body, false, nil) for identity or empty encoding.
+// Returns (decoded, true, nil) for gzip.
+// Returns (nil, false, err) for unsupported encodings or decompression errors.
 func DecodeResponseBody(body []byte, contentEncoding string) ([]byte, bool, error) {
 	switch strings.ToLower(strings.TrimSpace(contentEncoding)) {
 	case "", "identity":
@@ -30,6 +34,8 @@ func DecodeResponseBody(body []byte, contentEncoding string) ([]byte, bool, erro
 }
 
 // ResponseBodyLooksLikeJSON reports whether the response body should be treated as a JSON object body.
+// contentType is not pre-normalized; TrimSpace and ToLower are applied internally.
+// body may be nil or empty; returns false for empty bodies without a JSON content-type.
 func ResponseBodyLooksLikeJSON(contentType string, body []byte) bool {
 	ctLower := strings.ToLower(strings.TrimSpace(contentType))
 	trim := bytes.TrimSpace(body)
@@ -40,6 +46,8 @@ func ResponseBodyLooksLikeJSON(contentType string, body []byte) bool {
 }
 
 // ApplyResponseJSONOpsBody applies JSON ops on an object-root response payload.
+// body may be nil; returns (nil, false, nil) in that case without calling apply.
+// apply must be non-nil when body is non-nil; it receives body and returns the transformed object.
 func ApplyResponseJSONOpsBody(
 	body map[string]any,
 	apply func(map[string]any) (map[string]any, error),

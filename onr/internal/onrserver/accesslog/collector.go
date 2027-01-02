@@ -20,6 +20,8 @@ type Collector struct {
 }
 
 // NewCollector returns a non-nil access log collector.
+// requestIDHeaderKey is the Gin context key used to look up the request ID; raw value accepted.
+// appNameInferUnknown is TrimSpace'd internally; it is used as the fallback appname when inference yields no match.
 func NewCollector(requestIDHeaderKey string, appNameInferEnabled bool, appNameInferUnknown string) *Collector {
 	c := &Collector{requestIDHeaderKey: requestIDHeaderKey}
 	c.appNameInfer.enabled = appNameInferEnabled
@@ -52,6 +54,8 @@ func (c *Collector) Collect(ctx *gin.Context, latency time.Duration) map[string]
 	return out
 }
 
+// copyContextFieldsBySpec copies fields from the Gin context into dst using the provided field specs.
+// ctx must be non-nil. dst must be non-nil. specs may be empty.
 func copyContextFieldsBySpec(ctx *gin.Context, dst map[string]any, specs []logx.AccessLogContextFieldSpec) {
 	for _, s := range specs {
 		if v, ok := ctx.Get(s.CtxKey); ok {
@@ -72,6 +76,8 @@ func copyUsageExtraFields(ctx *gin.Context, dst map[string]any) {
 	}
 }
 
+// copyUsageExtraFieldsFromAnyKeyedMap iterates over keys (a Gin context map with any-typed keys)
+// and copies entries that satisfy copyUsageExtraField. dst must be non-nil.
 func copyUsageExtraFieldsFromAnyKeyedMap(dst map[string]any, keys map[any]any) {
 	for key, value := range keys {
 		key, ok := key.(string)
@@ -82,6 +88,9 @@ func copyUsageExtraFieldsFromAnyKeyedMap(dst map[string]any, keys map[any]any) {
 	}
 }
 
+// copyUsageExtraField copies a single Gin context entry into dst if key has the
+// "onr.usage_extra." prefix and the remainder is non-blank.
+// dst must be non-nil. key and value are used verbatim.
 func copyUsageExtraField(dst map[string]any, key string, value any) {
 	if !strings.HasPrefix(key, "onr.usage_extra.") {
 		return

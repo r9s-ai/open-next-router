@@ -10,6 +10,9 @@ type ToMapper interface {
 	ToMap() (map[string]any, error)
 }
 
+// toInt64 converts a numeric any value to int64.
+// v must be one of int, int8, int16, int32, int64, float32, or float64;
+// any other type returns an error.
 func toInt64(v any) (int64, error) {
 	switch n := v.(type) {
 	case int:
@@ -31,6 +34,9 @@ func toInt64(v any) (int64, error) {
 	}
 }
 
+// toFloat64 converts a numeric any value to float64.
+// v must be one of int, int8, int16, int32, int64, float32, or float64;
+// any other type returns an error.
 func toFloat64(v any) (float64, error) {
 	switch n := v.(type) {
 	case int:
@@ -52,11 +58,16 @@ func toFloat64(v any) (float64, error) {
 	}
 }
 
+// mapValue returns the value and presence flag for key in m.
+// m may be nil (returns nil, false).
 func mapValue(m map[string]any, key string) (any, bool) {
 	v, ok := m[key]
 	return v, ok
 }
 
+// stringValue returns the string value at key in m.
+// Returns ("", nil) if key is absent or the value is nil.
+// Returns an error if the value is present but not a string.
 func stringValue(m map[string]any, key string) (string, error) {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -69,6 +80,9 @@ func stringValue(m map[string]any, key string) (string, error) {
 	return s, nil
 }
 
+// intValue returns the integer value at key in m.
+// Returns (0, nil) if key is absent or the value is nil.
+// Returns an error if the value is present but not numeric.
 func intValue(m map[string]any, key string) (int, error) {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -81,6 +95,9 @@ func intValue(m map[string]any, key string) (int, error) {
 	return int(n), nil
 }
 
+// floatValue returns the float64 value at key in m.
+// Returns (0, nil) if key is absent or the value is nil.
+// Returns an error if the value is present but not numeric.
 func floatValue(m map[string]any, key string) (float64, error) {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -93,6 +110,9 @@ func floatValue(m map[string]any, key string) (float64, error) {
 	return n, nil
 }
 
+// boolValue returns the bool value at key in m.
+// Returns (false, nil) if key is absent or the value is nil.
+// Returns an error if the value is present but not a bool.
 func boolValue(m map[string]any, key string) (bool, error) {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -105,6 +125,9 @@ func boolValue(m map[string]any, key string) (bool, error) {
 	return b, nil
 }
 
+// intPtrValue returns a pointer to the integer value at key in m.
+// Returns (nil, nil) if key is absent or the value is nil.
+// Returns an error if the value is present but not numeric.
 func intPtrValue(m map[string]any, key string) (*int, error) {
 	if _, ok := m[key]; !ok || m[key] == nil {
 		return nil, nil
@@ -116,6 +139,9 @@ func intPtrValue(m map[string]any, key string) (*int, error) {
 	return &v, nil
 }
 
+// floatPtrValue returns a pointer to the float64 value at key in m.
+// Returns (nil, nil) if key is absent or the value is nil.
+// Returns an error if the value is present but not numeric.
 func floatPtrValue(m map[string]any, key string) (*float64, error) {
 	if _, ok := m[key]; !ok || m[key] == nil {
 		return nil, nil
@@ -127,6 +153,9 @@ func floatPtrValue(m map[string]any, key string) (*float64, error) {
 	return &v, nil
 }
 
+// boolPtrValue returns a pointer to the bool value at key in m.
+// Returns (nil, nil) if key is absent or the value is nil.
+// Returns an error if the value is present but not a bool.
 func boolPtrValue(m map[string]any, key string) (*bool, error) {
 	if _, ok := m[key]; !ok || m[key] == nil {
 		return nil, nil
@@ -138,6 +167,9 @@ func boolPtrValue(m map[string]any, key string) (*bool, error) {
 	return &v, nil
 }
 
+// stringPtrValue returns a pointer to the string value at key in m.
+// Returns (nil, nil) if key is absent or the value is nil.
+// Returns an error if the value is present but not a string.
 func stringPtrValue(m map[string]any, key string) (*string, error) {
 	if _, ok := m[key]; !ok || m[key] == nil {
 		return nil, nil
@@ -149,6 +181,9 @@ func stringPtrValue(m map[string]any, key string) (*string, error) {
 	return &v, nil
 }
 
+// stringSliceValue returns the []string value at key in m.
+// Returns (nil, nil) if key is absent or the value is nil.
+// Accepts []string or []any (each element must be string); returns an error otherwise.
 func stringSliceValue(m map[string]any, key string) ([]string, error) {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -174,6 +209,9 @@ func stringSliceValue(m map[string]any, key string) ([]string, error) {
 	}
 }
 
+// intSliceValue returns the []int value at key in m.
+// Returns (nil, nil) if key is absent or the value is nil.
+// value must be []any whose elements are numeric; returns an error otherwise.
 func intSliceValue(m map[string]any, key string) ([]int, error) {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -194,6 +232,9 @@ func intSliceValue(m map[string]any, key string) ([]int, error) {
 	return out, nil
 }
 
+// mapStringAnyValue returns a shallow copy of the map[string]any at key in m.
+// Returns (nil, nil) if key is absent or the value is nil.
+// Returns an error if the value is present but not a map[string]any.
 func mapStringAnyValue(m map[string]any, key string) (map[string]any, error) {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -210,6 +251,9 @@ func mapStringAnyValue(m map[string]any, key string) (map[string]any, error) {
 	return out, nil
 }
 
+// mapStringStringValue returns a map[string]string from the map at key in m.
+// Returns (nil, nil) if key is absent or the value is nil.
+// Returns an error if the value is not a map[string]any or any value is not a string.
 func mapStringStringValue(m map[string]any, key string) (map[string]string, error) {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -230,6 +274,9 @@ func mapStringStringValue(m map[string]any, key string) (map[string]string, erro
 	return out, nil
 }
 
+// mapStringFloat64Value returns a map[string]float64 from the map at key in m.
+// Returns (nil, nil) if key is absent or the value is nil.
+// Returns an error if the value is not a map[string]any or any value is not numeric.
 func mapStringFloat64Value(m map[string]any, key string) (map[string]float64, error) {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -302,24 +349,32 @@ func mapListValue(m map[string]any, key string) ([]map[string]any, error) {
 	return out, nil
 }
 
+// setMapString sets out[key] = value only when value is non-empty.
+// out must be non-nil.
 func setMapString(out map[string]any, key, value string) {
 	if value != "" {
 		out[key] = value
 	}
 }
 
+// setMapInt sets out[key] = value only when value is non-zero.
+// out must be non-nil.
 func setMapInt(out map[string]any, key string, value int) {
 	if value != 0 {
 		out[key] = value
 	}
 }
 
+// setMapBool sets out[key] = value only when value is true.
+// out must be non-nil.
 func setMapBool(out map[string]any, key string, value bool) {
 	if value {
 		out[key] = value
 	}
 }
 
+// setMapStringSlice sets out[key] to a []any copy of value only when value is non-empty.
+// out must be non-nil.
 func setMapStringSlice(out map[string]any, key string, value []string) {
 	if len(value) > 0 {
 		items := make([]any, 0, len(value))

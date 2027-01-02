@@ -21,6 +21,9 @@ var accessLogFormatPresets = map[string]string{
 	"onr_minimal":  "$time_local | $status | $latency | $method $path | request_id=$request_id appname=$appname provider=$provider model=$model total_tokens=$total_tokens cost_total=$cost_total",
 }
 
+// ResolveAccessLogFormat returns the effective format string.
+// format takes priority when non-empty (not trimmed by caller; raw is accepted).
+// preset is looked up in the built-in presets when format is empty; raw values are accepted.
 func ResolveAccessLogFormat(format string, preset string) (string, error) {
 	if strings.TrimSpace(format) != "" {
 		return format, nil
@@ -36,6 +39,10 @@ func ResolveAccessLogFormat(format string, preset string) (string, error) {
 	return out, nil
 }
 
+// CompileAccessLogFormat compiles a $var-substitution format string into a
+// reusable AccessLogFormatter. format is TrimSpace'd; returns nil, nil for
+// an empty format string. Returns an error when format contains an unknown
+// or malformed variable reference.
 func CompileAccessLogFormat(format string) (*AccessLogFormatter, error) {
 	s := strings.TrimSpace(format)
 	if s == "" {
@@ -117,6 +124,10 @@ func (f *AccessLogFormatter) Format(
 	return b.String()
 }
 
+// resolveAccessLogVar substitutes a single access-log variable by name.
+// name must be a known variable (validated at compile time).
+// clientIP and method are TrimSpace'd; path is used verbatim.
+// fields may be nil.
 func resolveAccessLogVar(
 	name string,
 	ts time.Time,
@@ -151,6 +162,8 @@ func resolveAccessLogVar(
 	}
 }
 
+// stringifyAccessLogField converts an access-log field value to a string,
+// returning "" for nil, empty, or "<nil>" values.
 func stringifyAccessLogField(v any) string {
 	if v == nil {
 		return ""

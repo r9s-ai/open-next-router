@@ -9,13 +9,21 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// AccessKeyMatcher matches a raw, non-empty access key and returns the
+// subject name. accessKey is not trimmed by the caller; trim before comparing.
 type AccessKeyMatcher func(accessKey string) (name string, ok bool)
+
+// AccessKeyResolver is the async variant of AccessKeyMatcher. accessKey is
+// not trimmed by the caller. ctx must be non-nil.
 type AccessKeyResolver func(ctx context.Context, accessKey string) (name string, ok bool, err error)
 
 type TokenKeyOptions struct {
 	AllowBYOKWithoutK bool
 }
 
+// Middleware returns a Gin auth middleware.
+// masterKey may be empty (disables master-key path); matchAccessKey may be nil (disables access-key path).
+// masterKey is TrimSpace'd internally; raw values are accepted.
 func Middleware(masterKey string, matchAccessKey AccessKeyMatcher, tokenOpts ...TokenKeyOptions) gin.HandlerFunc {
 	var resolver AccessKeyResolver
 	if matchAccessKey != nil {
@@ -27,6 +35,9 @@ func Middleware(masterKey string, matchAccessKey AccessKeyMatcher, tokenOpts ...
 	return MiddlewareWithResolver(masterKey, resolver, tokenOpts...)
 }
 
+// MiddlewareWithResolver is the async variant of Middleware.
+// masterKey may be empty; resolveAccessKey may be nil.
+// masterKey is TrimSpace'd internally; raw values are accepted.
 func MiddlewareWithResolver(masterKey string, resolveAccessKey AccessKeyResolver, tokenOpts ...TokenKeyOptions) gin.HandlerFunc {
 	expected := strings.TrimSpace(masterKey)
 	allowBYOKWithoutK := false
@@ -92,6 +103,9 @@ func MiddlewareWithResolver(masterKey string, resolveAccessKey AccessKeyResolver
 	}
 }
 
+// authenticateToken authenticates an onr:v1 token-key credential.
+// got and expected are TrimSpace'd before use; resolver may be nil.
+// c must be non-nil.
 func authenticateToken(c *gin.Context, got, expected string, resolver AccessKeyResolver, allowBYOKWithoutK bool) (bool, error) {
 	if !IsTokenKey(got) {
 		return false, nil
@@ -138,6 +152,8 @@ func authenticateToken(c *gin.Context, got, expected string, resolver AccessKeyR
 	return true, nil
 }
 
+// parseToken parses an onr:v1 token-key string; got is a raw, non-trimmed value.
+// Returns nil claims on any parse error.
 func parseToken(got string, allowBYOKWithoutK bool) (*TokenClaims, string) {
 	claims, accessKey, err := ParseTokenKeyV1WithOptions(got, TokenParseOptions{AllowBYOKWithoutK: allowBYOKWithoutK})
 	if err != nil {

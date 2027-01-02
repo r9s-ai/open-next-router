@@ -27,6 +27,10 @@ type PriceItem struct {
 	Cost     map[string]float64 `yaml:"cost"`
 }
 
+// BuildPriceFile assembles a PriceFile from a fetch result, provider ID list, and price entries.
+// fetch may be nil (source URL is left empty, timestamp defaults to now).
+// providerIDs are trimmed and deduplicated; empty strings are dropped.
+// prices are copied; Cost maps are cloned.
 func BuildPriceFile(fetch *FetchResult, providerIDs []string, prices []ModelPrice) PriceFile {
 	normalizedProviders := make([]string, 0, len(providerIDs))
 	seen := map[string]struct{}{}

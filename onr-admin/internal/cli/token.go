@@ -74,6 +74,7 @@ func newTokenCreatePhaseCmd() *cobra.Command {
 	return cmd
 }
 
+// tokenCreateOptions holds parsed flag values for the token create command.
 type tokenCreateOptions struct {
 	cfgPath       string
 	keysPath      string
@@ -85,6 +86,7 @@ type tokenCreateOptions struct {
 	plainKey      bool
 }
 
+// addTokenCreateFlags registers all token create flags on cmd. cmd and opts must be non-nil.
 func addTokenCreateFlags(cmd *cobra.Command, opts *tokenCreateOptions) {
 	fs := cmd.Flags()
 	fs.StringVar(&opts.cfgPath, "config", "onr.yaml", "config yaml path")
@@ -99,6 +101,9 @@ func addTokenCreateFlags(cmd *cobra.Command, opts *tokenCreateOptions) {
 	fs.StringVar(&opts.upstreamKey, "uk", "", "BYOK upstream key")
 }
 
+// buildToken resolves the access key from opts (priority: --access-key > --access-key-name >
+// master key from config) and returns the URL query string for an onr:v1? token.
+// All string fields in opts are TrimSpace'd internally; raw values are accepted.
 func buildToken(opts tokenCreateOptions) (string, error) {
 	cfg, _ := store.LoadConfigIfExists(strings.TrimSpace(opts.cfgPath))
 	keysPath, _ := store.ResolveDataPaths(cfg, opts.keysPath, "")
@@ -130,6 +135,10 @@ func buildToken(opts tokenCreateOptions) (string, error) {
 	return vals, nil
 }
 
+// tokenQueryValues constructs the URL query string for an ONR token.
+// accessKey must be pre-trimmed and non-empty. provider, modelOverride, and upstreamKey are
+// used verbatim (not TrimSpace'd here). When plain is false, accessKey is base64url-encoded
+// and placed in the "k64" parameter; otherwise it goes into "k".
 func tokenQueryValues(accessKey, provider, modelOverride, upstreamKey string, plain bool) string {
 	pairs := make([]string, 0, 4)
 	if plain {
@@ -150,6 +159,7 @@ func tokenQueryValues(accessKey, provider, modelOverride, upstreamKey string, pl
 	return strings.Join(pairs, "&")
 }
 
+// urlEscape percent-encodes s, keeping unreserved characters (A-Z, a-z, 0-9, -, _, ., ~) as-is.
 func urlEscape(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
@@ -166,6 +176,9 @@ func urlEscape(s string) string {
 	return b.String()
 }
 
+// accessKeyByName loads the keystore from keysPath and returns the decrypted value of the
+// access key matching name (TrimSpace'd comparison). Returns an error when not found.
+// keysPath and name are TrimSpace'd internally; raw values are accepted.
 func accessKeyByName(keysPath, name string) (string, error) {
 	ks, err := keystore.Load(strings.TrimSpace(keysPath))
 	if err != nil {

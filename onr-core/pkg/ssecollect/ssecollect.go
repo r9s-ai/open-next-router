@@ -25,6 +25,9 @@ type Event struct {
 	Done  bool
 }
 
+// CollectByMode reads an SSE stream from reader and assembles the final response object.
+// ctx must be non-nil; reader must be non-nil.
+// mode is lowercased and trimmed internally; accepted values: "openai_responses", "anthropic_messages", "gemini_generate_content".
 func CollectByMode(ctx context.Context, mode string, reader io.Reader, opts Options) (map[string]any, error) {
 	events, err := Parse(ctx, reader)
 	if err != nil {
@@ -42,10 +45,14 @@ func CollectByMode(ctx context.Context, mode string, reader io.Reader, opts Opti
 	}
 }
 
+// NormalizeMode lowercases and trims mode for case-insensitive comparison.
+// mode may be empty (returns "").
 func NormalizeMode(mode string) string {
 	return strings.ToLower(strings.TrimSpace(mode))
 }
 
+// SupportsMode reports whether mode is a known SSE collect mode.
+// mode is normalized (lowercased and trimmed) internally.
 func SupportsMode(mode string) bool {
 	switch NormalizeMode(mode) {
 	case "openai_responses", "anthropic_messages", "gemini_generate_content":
@@ -55,6 +62,9 @@ func SupportsMode(mode string) bool {
 	}
 }
 
+// Parse reads all SSE events from r until EOF or context cancellation.
+// ctx must be non-nil; r must be non-nil.
+// Returns a nil slice (not an error) when the stream is empty.
 func Parse(ctx context.Context, r io.Reader) ([]Event, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
@@ -286,7 +296,9 @@ func collectAnthropicMessages(events []Event) (map[string]any, error) {
 }
 
 func applyAnthropicDelta(b *anthropicBlock, delta map[string]any) {
-	if delta == nil {
+	// delta is nil when the upstream omits or sends a non-object "delta" field;
+	// len==0 also handles an empty {}, both are no-ops. len(nil map) == 0 in Go.
+	if len(delta) == 0 {
 		return
 	}
 	switch jsonutil.CoerceScalarString(delta["type"]) {
@@ -307,8 +319,11 @@ func applyAnthropicDelta(b *anthropicBlock, delta map[string]any) {
 	}
 }
 
+// finalizeAnthropicBlock materializes accumulated input_json_delta parts into b.block["input"].
+// b must not be nil; both callers guarantee this — one nil-checks before calling, the other
+// iterates over map keys that were explicitly stored as non-nil values.
 func finalizeAnthropicBlock(b *anthropicBlock) {
-	if b == nil || b.jsonParts.Len() == 0 {
+	if b.jsonParts.Len() == 0 {
 		return
 	}
 	raw := b.jsonParts.String()

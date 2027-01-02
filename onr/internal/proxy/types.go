@@ -18,6 +18,10 @@ const (
 	contentTypeJSON         = "application/json"
 )
 
+// ProviderKey holds the credentials and routing overrides for a single upstream provider key.
+// All string fields are raw; they are TrimSpace'd internally by buildProxyCtx before use.
+// Value must be non-empty for non-credential-file providers; CredentialFile is the
+// path to a Google service-account JSON file (mutually exclusive with Value for Vertex AI).
 type ProviderKey struct {
 	Name               string
 	Value              string
@@ -30,6 +34,9 @@ type ProviderKey struct {
 	AWSRegion          string
 }
 
+// Result holds the outcome of a ProxyJSON call.
+// All fields are populated by the response-handling paths before returning.
+// Usage and Cost may be nil when usage or pricing data could not be extracted.
 type Result struct {
 	Provider       string
 	ProviderKey    string
@@ -47,6 +54,10 @@ type Result struct {
 	TPS            float64
 }
 
+// Client is the stateful proxy that forwards JSON API requests to upstream providers.
+// HTTP must be non-nil or http.DefaultClient is used. Registry must be non-nil and
+// populated before any ProxyJSON call. ReadTimeout and WriteTimeout must be > 0 for
+// proper timeout enforcement. All other fields are optional and may be zero/nil.
 type Client struct {
 	HTTP         *http.Client
 	ReadTimeout  time.Duration

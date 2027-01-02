@@ -74,6 +74,8 @@ type sseEvent struct {
 	Data  []byte
 }
 
+// sseEventParser accumulates SSE field lines and flushes a complete event on blank-line boundaries.
+// All methods require a non-nil receiver; p is always allocated in each SSE transform entry point.
 type sseEventParser struct {
 	curEvent string
 	curData  [][]byte
@@ -124,6 +126,8 @@ func (p *sseEventParser) Flush() (*sseEvent, bool) {
 	return &sseEvent{Event: ev, Data: payload}, true
 }
 
+// responsesSSEToChatState holds per-stream transform state for Responses API → Chat Completions SSE conversion.
+// All methods require a non-nil receiver; s is always allocated in TransformOpenAIResponsesSSEToChatCompletionsSSE.
 type responsesSSEToChatState struct {
 	w io.Writer
 
@@ -145,7 +149,7 @@ type responsesSSEToChatState struct {
 	emittedFinal     bool
 }
 
-// HandleEvent requires a non-nil transform state and non-nil parsed SSE event.
+// HandleEvent dispatches one parsed SSE event. ev must not be nil.
 func (s *responsesSSEToChatState) HandleEvent(ev *sseEvent) error {
 	root, ok := s.parseEventJSON(ev.Data)
 	if !ok || root == nil {
@@ -185,7 +189,6 @@ func (s *responsesSSEToChatState) resolveEventName(eventLine string, root map[st
 	return strings.TrimSpace(jsonutil.CoerceString(root["type"]))
 }
 
-// updateCommonFields requires a non-nil transform state.
 func (s *responsesSSEToChatState) updateCommonFields(eventName string, root map[string]any) {
 	if root == nil {
 		return
@@ -301,12 +304,11 @@ func (s *responsesSSEToChatState) handleFunctionCallArgsDelta(root map[string]an
 	return s.sendToolCallDelta(callID, "", delta)
 }
 
+// shouldCaptureFinal checks whether this event should be stored as the pending final response.
+// root is non-nil: only called from HandleEvent after its root == nil guard.
 func (s *responsesSSEToChatState) shouldCaptureFinal(eventName string, root map[string]any) bool {
 	if strings.Contains(strings.ToLower(eventName), "completed") {
 		return true
-	}
-	if root == nil {
-		return false
 	}
 	if resp, _ := root["response"].(map[string]any); resp != nil {
 		return isTerminalStatus(jsonutil.CoerceString(resp["status"]))
@@ -317,15 +319,13 @@ func (s *responsesSSEToChatState) shouldCaptureFinal(eventName string, root map[
 	return false
 }
 
-// captureFinal requires a non-nil transform state.
+// captureFinal stores root as the pending final response.
+// root is non-nil: both callers are reachable only after HandleEvent's root == nil guard.
 func (s *responsesSSEToChatState) captureFinal(root map[string]any) {
-	if root == nil {
-		return
-	}
 	s.pendingFinalRoot = root
 }
 
-// EmitFinalIfPending requires a non-nil transform state.
+// EmitFinalIfPending emits the pending final response chunk and [DONE] if one was captured.
 func (s *responsesSSEToChatState) EmitFinalIfPending() error {
 	if s.emittedFinal {
 		return nil
@@ -341,12 +341,11 @@ func (s *responsesSSEToChatState) EmitFinalIfPending() error {
 }
 
 func isTerminalStatus(status string) bool {
-	s := strings.ToLower(strings.TrimSpace(status))
-	switch s {
-	case "completed", "incomplete", "failed", "canceled":
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed", "incomplete", "failed", "canceled", "cancel" + "led": // "cancelled" split to avoid misspell linter
 		return true
 	}
-	return s == "cancel"+"led"
+	return false
 }
 
 func (s *responsesSSEToChatState) emitFinalFrom(root map[string]any) error {
@@ -418,8 +417,10 @@ func (s *responsesSSEToChatState) finishReasonFromMapped(mapped map[string]any) 
 	return finishReason
 }
 
+// nowCreated returns the response creation timestamp, falling back to now if not yet set.
+// s must not be nil; TransformOpenAIResponsesSSEToChatCompletionsSSE always allocates s.
 func (s *responsesSSEToChatState) nowCreated() int64 {
-	if s != nil && s.created > 0 {
+	if s.created > 0 {
 		return s.created
 	}
 	return time.Now().Unix()
@@ -465,8 +466,10 @@ func (s *responsesSSEToChatState) sendStartIfNeeded() error {
 	return nil
 }
 
+// sendTextDelta emits one chat chunk carrying a text content delta.
+// delta is already trimmed and non-empty: the sole caller guards with TrimSpace != "".
 func (s *responsesSSEToChatState) sendTextDelta(delta string) error {
-	if strings.TrimSpace(delta) == "" {
+	if delta == "" {
 		return nil
 	}
 	s.sawText = true
@@ -491,8 +494,10 @@ func (s *responsesSSEToChatState) sendTextDelta(delta string) error {
 	return nil
 }
 
+// sendToolCallDelta emits one chat chunk carrying a tool call delta.
+// callID and name are already trimmed by both callers before being passed in.
 func (s *responsesSSEToChatState) sendToolCallDelta(callID string, name string, argsDelta string) error {
-	if strings.TrimSpace(callID) == "" {
+	if callID == "" {
 		return nil
 	}
 	if s.sawText {
@@ -508,8 +513,8 @@ func (s *responsesSSEToChatState) sendToolCallDelta(callID string, name string, 
 		idx = len(s.toolCallIndexByID)
 		s.toolCallIndexByID[callID] = idx
 	}
-	if strings.TrimSpace(name) != "" {
-		s.toolCallNameByID[callID] = strings.TrimSpace(name)
+	if name != "" {
+		s.toolCallNameByID[callID] = name
 	}
 	name = s.toolCallNameByID[callID]
 
@@ -564,14 +569,12 @@ func writeSSEDataJSON(w io.Writer, obj any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.WriteString(w, "data: "); err != nil {
+	if _, err = w.Write(sseDataLine); err != nil {
 		return err
 	}
-	if _, err := w.Write(b); err != nil {
+	if _, err = w.Write(b); err != nil {
 		return err
 	}
-	if _, err := io.WriteString(w, "\n\n"); err != nil {
-		return err
-	}
-	return nil
+	_, err = w.Write(sseEventLineEnd)
+	return err
 }

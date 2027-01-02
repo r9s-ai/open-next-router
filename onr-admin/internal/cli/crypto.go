@@ -82,6 +82,11 @@ func newCryptoDecryptCmd() *cobra.Command {
 	return cmd
 }
 
+// resolveCryptoInput returns the crypto input string in priority order:
+// 1. text (TrimSpace'd; returned directly when non-empty),
+// 2. a single readline from in when inTerminal is true,
+// 3. all of in otherwise.
+// in must be non-nil. Returns ("", nil) when all sources yield empty input.
 func resolveCryptoInput(text string, in io.Reader, inTerminal bool) (string, error) {
 	value := strings.TrimSpace(text)
 	if value != "" {
@@ -104,6 +109,8 @@ func resolveCryptoInput(text string, in io.Reader, inTerminal bool) (string, err
 	return strings.TrimSpace(string(b)), nil
 }
 
+// isTerminalReader reports whether r is backed by a character device (i.e. a terminal).
+// Returns false when r is not an *os.File or when Stat fails.
 func isTerminalReader(r io.Reader) bool {
 	f, ok := r.(*os.File)
 	if !ok {
@@ -202,6 +209,7 @@ func newCryptoEncryptKeysCmd() *cobra.Command {
 	return cmd
 }
 
+// cryptoEncryptKeysOptions holds parsed flag values for the encrypt-keys command.
 type cryptoEncryptKeysOptions struct {
 	cfgPath  string
 	keysPath string

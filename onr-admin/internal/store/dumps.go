@@ -45,6 +45,9 @@ type DumpFindOptions struct {
 	RequestID string
 }
 
+// ListDumpSummaries scans opts.Dir for *.log dump files and returns up to opts.Limit summaries
+// sorted newest-first. opts.Dir is TrimSpace'd; opts.Limit is clamped to [1, 2000] when non-positive
+// (defaults to 200). Returns nil, nil when the directory does not exist.
 func ListDumpSummaries(opts DumpListOptions) ([]DumpSummary, error) {
 	dir := strings.TrimSpace(opts.Dir)
 	if dir == "" {
@@ -116,6 +119,10 @@ func ListDumpSummaries(opts DumpListOptions) ([]DumpSummary, error) {
 	return out, nil
 }
 
+// FindDumpByRequestID looks up the dump file for opts.RequestID in opts.Dir.
+// First tries a fast path for safe request IDs (direct filename match), then falls back to
+// a full directory walk. Returns (summary, true, nil) when found, (zero, false, nil) when not.
+// opts.Dir and opts.RequestID are TrimSpace'd; both must be non-empty.
 func FindDumpByRequestID(opts DumpFindOptions) (DumpSummary, bool, error) {
 	dir := strings.TrimSpace(opts.Dir)
 	if dir == "" {
@@ -175,6 +182,8 @@ func FindDumpByRequestID(opts DumpFindOptions) (DumpSummary, bool, error) {
 	return matched, found, nil
 }
 
+// parseDumpSummaryIfExists stats path and parses the dump summary when the file exists.
+// Returns (zero, false, nil) when path does not exist or is a directory.
 func parseDumpSummaryIfExists(path string) (DumpSummary, bool, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -197,6 +206,8 @@ func parseDumpSummaryIfExists(path string) (DumpSummary, bool, error) {
 	}, true, nil
 }
 
+// parseDumpSummary is a best-effort wrapper around ParseDumpSummary that returns (zero, false)
+// on error. path and info must be valid file references; info must be non-nil.
 func parseDumpSummary(path string, info os.FileInfo) (DumpSummary, bool) {
 	sum, err := ParseDumpSummary(path, info)
 	if err != nil {
@@ -205,6 +216,9 @@ func parseDumpSummary(path string, info os.FileInfo) (DumpSummary, bool) {
 	return sum, true
 }
 
+// isSafeDumpRequestIDPathPart reports whether v is safe to use as a filename component:
+// must be non-empty, not "." or "..", and must not contain "/" or "\".
+// v is TrimSpace'd internally.
 func isSafeDumpRequestIDPathPart(v string) bool {
 	s := strings.TrimSpace(v)
 	if s == "" || s == "." || s == ".." {
@@ -216,6 +230,8 @@ func isSafeDumpRequestIDPathPart(v string) bool {
 	return true
 }
 
+// isDumpSummaryNewer reports whether a is more recent than b by comparing ModTime;
+// uses Path as a tiebreaker when timestamps are equal.
 func isDumpSummaryNewer(a, b DumpSummary) bool {
 	if !a.ModTime.Equal(b.ModTime) {
 		return a.ModTime.After(b.ModTime)
@@ -223,6 +239,9 @@ func isDumpSummaryNewer(a, b DumpSummary) bool {
 	return a.Path > b.Path
 }
 
+// ParseDumpSummary opens the dump file at path, populates base fields from info (may be nil),
+// and parses the META / ORIGIN REQUEST / PROXY RESPONSE / STREAM sections.
+// Falls back to ModTime for Time when the META section does not set it.
 func ParseDumpSummary(path string, info fs.FileInfo) (DumpSummary, error) {
 	sum := DumpSummary{
 		Path:     path,
@@ -248,6 +267,9 @@ func ParseDumpSummary(path string, info fs.FileInfo) (DumpSummary, error) {
 	return sum, nil
 }
 
+// parseDumpSummaryFromReader scans r line-by-line and fills in sum's fields from the
+// structured dump sections (META, ORIGIN REQUEST, PROXY RESPONSE, STREAM).
+// Stops early once all core fields are populated. sum must be non-nil. r must be non-nil.
 func parseDumpSummaryFromReader(sum *DumpSummary, r io.Reader) error {
 	if sum == nil {
 		return errors.New("nil summary")
@@ -332,6 +354,10 @@ func parseDumpSummaryFromReader(sum *DumpSummary, r io.Reader) error {
 	return nil
 }
 
+// parseDumpMetaLine parses a single META section line and updates sum.
+// Handles time=, request_id=, method=, path=, client_ip= keys and
+// "  Key: Value" header indented lines (specifically X-Onr-Provider).
+// sum must be non-nil. line must be pre-stripped of trailing newlines.
 func parseDumpMetaLine(sum *DumpSummary, line string) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
@@ -378,6 +404,9 @@ func parseDumpMetaLine(sum *DumpSummary, line string) {
 	}
 }
 
+// parseDumpOrigin attempts to JSON-decode raw as the origin request body and extracts
+// the "model" and "stream" fields into sum. No-op when raw is empty or starts with
+// "[binary body omitted]". sum must be non-nil.
 func parseDumpOrigin(sum *DumpSummary, raw string) {
 	body := strings.TrimSpace(raw)
 	if body == "" {

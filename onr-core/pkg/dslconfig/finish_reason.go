@@ -79,11 +79,13 @@ func mergeFinishReasonConfig(base, override FinishReasonExtractConfig) FinishRea
 }
 
 // addFinishReasonPath requires a valid FinishReasonExtractConfig receiver.
+// cfg must not be nil.
 func (cfg *FinishReasonExtractConfig) addFinishReasonPath(path string, fallback bool) {
 	cfg.addFinishReasonPathRule(path, fallback, "", false)
 }
 
 // addFinishReasonPathRule requires a valid FinishReasonExtractConfig receiver.
+// cfg must not be nil.
 func (cfg *FinishReasonExtractConfig) addFinishReasonPathRule(path string, fallback bool, event string, eventOptional bool) {
 	cfg.FinishReasonPath = path
 	cfg.paths = append(cfg.paths, finishReasonPathConfig{
@@ -95,6 +97,7 @@ func (cfg *FinishReasonExtractConfig) addFinishReasonPathRule(path string, fallb
 }
 
 // hasFinishReasonPath requires a valid FinishReasonExtractConfig receiver.
+// cfg must not be nil.
 func (cfg *FinishReasonExtractConfig) hasFinishReasonPath() bool {
 	return len(cfg.finishReasonPathConfigs()) > 0
 }
@@ -105,6 +108,7 @@ func (cfg *FinishReasonExtractConfig) hasFinishReasonPath() bool {
 // Rules with an empty event field (wildcard — fire for any event) are skipped so they
 // cannot trigger type promotion for every candidate.
 // hasConfiguredEventName requires a valid FinishReasonExtractConfig receiver.
+// cfg must not be nil.
 func (cfg *FinishReasonExtractConfig) hasConfiguredEventName(candidate string) bool {
 	for _, rule := range cfg.finishReasonPathConfigs() {
 		if rule.Event != "" && matchesUsageEvent(candidate, rule.Event, false) {
@@ -115,6 +119,7 @@ func (cfg *FinishReasonExtractConfig) hasConfiguredEventName(candidate string) b
 }
 
 // finishReasonPathConfigs requires a valid FinishReasonExtractConfig receiver.
+// cfg must not be nil.
 func (cfg *FinishReasonExtractConfig) finishReasonPathConfigs() []finishReasonPathConfig {
 	if len(cfg.paths) > 0 {
 		return append([]finishReasonPathConfig(nil), cfg.paths...)
@@ -159,6 +164,7 @@ func ExtractFinishReasonObject(meta *dslmeta.Meta, cfg *FinishReasonExtractConfi
 }
 
 // hasEventScopedPath requires a valid FinishReasonExtractConfig receiver.
+// cfg must not be nil.
 func (cfg *FinishReasonExtractConfig) hasEventScopedPath() bool {
 	for _, rule := range cfg.finishReasonPathConfigs() {
 		if rule.Event != "" {
@@ -177,9 +183,6 @@ func extractFinishReasonFromSSE(meta *dslmeta.Meta, cfg *FinishReasonExtractConf
 		cfg:  cfg,
 	}
 	tap := ssemetrics.NewTap(ssemetrics.WithEventDataHandler(handler))
-	if tap == nil {
-		return "", false
-	}
 	_, _ = tap.Write(respBody)
 	tap.Finish()
 	if !handler.seenEvent {
@@ -201,6 +204,7 @@ type finishReasonSSEHandler struct {
 }
 
 // OnSSEEventDataJSON requires a valid finishReasonSSEHandler receiver.
+// h must not be nil.
 func (h *finishReasonSSEHandler) OnSSEEventDataJSON(event string, payload []byte) error {
 	h.seenEvent = true
 	if h.finishReason != "" {

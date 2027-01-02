@@ -214,6 +214,10 @@ type Config struct {
 	Logging LoggingConfig `yaml:"logging"`
 }
 
+// Load reads the YAML config file at path, applies defaults and environment overrides,
+// validates the result, and returns a non-nil *Config.
+// path is used verbatim (not TrimSpace'd); returns an error when the file cannot be read,
+// is not valid YAML, or fails validation.
 func Load(path string) (*Config, error) {
 	// #nosec G304 -- path is provided by trusted config/flag.
 	b, err := os.ReadFile(path)
@@ -232,6 +236,8 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// ResolveProviderDSLSource returns the effective provider DSL path and whether it looks like a file.
+// cfg may be nil (falls back to DefaultProvidersDSLFile / DefaultProvidersDir).
 func ResolveProviderDSLSource(cfg *Config) (string, bool) {
 	if cfg != nil && strings.TrimSpace(cfg.Providers.Dir) != "" {
 		p := strings.TrimSpace(cfg.Providers.Dir)
@@ -243,6 +249,9 @@ func ResolveProviderDSLSource(cfg *Config) (string, bool) {
 	return DefaultProvidersDir, false
 }
 
+// ResolveProviderDSLWatchDir returns the directory to watch for provider DSL file changes.
+// cfg may be nil (falls back to DefaultProvidersDSLFile's parent / DefaultProvidersDir).
+// When the resolved path points to a file, the directory containing it is returned.
 func ResolveProviderDSLWatchDir(cfg *Config) string {
 	if cfg != nil && strings.TrimSpace(cfg.Providers.Dir) != "" {
 		return normalizeProviderDSLWatchDir(strings.TrimSpace(cfg.Providers.Dir))
@@ -253,6 +262,9 @@ func ResolveProviderDSLWatchDir(cfg *Config) string {
 	return DefaultProvidersDir
 }
 
+// normalizeProviderDSLWatchDir returns the directory to watch for a given provider DSL path.
+// When path points to an existing non-directory file (or has a .conf extension), its parent directory is returned.
+// path is TrimSpace'd; returns "" when empty.
 func normalizeProviderDSLWatchDir(path string) string {
 	p := strings.TrimSpace(path)
 	if p == "" {
@@ -267,6 +279,9 @@ func normalizeProviderDSLWatchDir(path string) string {
 	return p
 }
 
+// providerDSLSourceLooksLikeFile reports whether path refers to a single DSL file.
+// path is TrimSpace'd; returns false for empty input.
+// Checks the filesystem when available; falls back to the .conf extension.
 func providerDSLSourceLooksLikeFile(path string) bool {
 	p := strings.TrimSpace(path)
 	if p == "" {
@@ -278,6 +293,8 @@ func providerDSLSourceLooksLikeFile(path string) bool {
 	return strings.EqualFold(filepath.Ext(p), ".conf")
 }
 
+// applyDefaults fills unset fields in cfg with their default values.
+// cfg must be non-nil.
 func applyDefaults(cfg *Config) {
 	if strings.TrimSpace(cfg.Server.Listen) == "" {
 		cfg.Server.Listen = ":3300"
@@ -322,6 +339,7 @@ func applyDefaults(cfg *Config) {
 	applyLoggingDefaults(&cfg.Logging)
 }
 
+// applyRedisDefaults fills unset Redis config fields with their default values. cfg must be non-nil.
 func applyRedisDefaults(cfg *RedisConfig) {
 	if strings.TrimSpace(cfg.Addr) == "" {
 		cfg.Addr = "redis://127.0.0.1:6379/0"
@@ -346,6 +364,7 @@ func applyRedisDefaults(cfg *RedisConfig) {
 	}
 }
 
+// applyMeterryDefaults fills unset Meterry config fields with their default values. cfg must be non-nil.
 func applyMeterryDefaults(cfg *MeterryConfig) {
 	if strings.TrimSpace(cfg.OutboxDir) == "" {
 		cfg.OutboxDir = "./run/meterry"
@@ -386,6 +405,7 @@ func applyMeterryDefaults(cfg *MeterryConfig) {
 	}
 }
 
+// applyTrafficDumpDefaults fills unset traffic-dump config fields with their default values. cfg must be non-nil.
 func applyTrafficDumpDefaults(cfg *Config) {
 	if strings.TrimSpace(cfg.TrafficDump.Dir) == "" {
 		cfg.TrafficDump.Dir = "./dumps"
@@ -402,6 +422,7 @@ func applyTrafficDumpDefaults(cfg *Config) {
 	}
 }
 
+// applyLoggingDefaults fills unset logging config fields with their default values. cfg must be non-nil.
 func applyLoggingDefaults(cfg *LoggingConfig) {
 	if strings.TrimSpace(cfg.Level) == "" {
 		cfg.Level = "info"
@@ -421,6 +442,7 @@ func applyLoggingDefaults(cfg *LoggingConfig) {
 	}
 }
 
+// applyEnvOverrides applies environment variable overrides to cfg. cfg must be non-nil.
 func applyEnvOverrides(cfg *Config) {
 	applyEnvServerAuthOverrides(cfg)
 	applyEnvProviderAndDataOverrides(cfg)
@@ -431,6 +453,7 @@ func applyEnvOverrides(cfg *Config) {
 	applyEnvLoggingOverrides(cfg)
 }
 
+// applyEnvRedisOverrides applies ONR_REDIS_* environment variable overrides to cfg.Redis. cfg must be non-nil.
 func applyEnvRedisOverrides(cfg *Config) {
 	cfg.Redis.Enabled = envBool("ONR_REDIS_ENABLED", cfg.Redis.Enabled)
 	if v := strings.TrimSpace(os.Getenv("ONR_REDIS_ADDR")); v != "" {
@@ -469,6 +492,7 @@ func applyEnvRedisOverrides(cfg *Config) {
 	}
 }
 
+// applyEnvMeterryOverrides applies ONR_METERRY_* environment variable overrides to cfg.Meterry. cfg must be non-nil.
 func applyEnvMeterryOverrides(cfg *Config) {
 	cfg.Meterry.Enabled = envBool("ONR_METERRY_ENABLED", cfg.Meterry.Enabled)
 	if v := strings.TrimSpace(os.Getenv("ONR_METERRY_BASE_URL")); v != "" {
@@ -519,6 +543,7 @@ func applyEnvMeterryOverrides(cfg *Config) {
 	}
 }
 
+// applyEnvServerAuthOverrides applies ONR_LISTEN, ONR_API_KEY, and related env vars to cfg. cfg must be non-nil.
 func applyEnvServerAuthOverrides(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("ONR_LISTEN")); v != "" {
 		cfg.Server.Listen = v
@@ -538,6 +563,7 @@ func applyEnvServerAuthOverrides(cfg *Config) {
 	}
 }
 
+// applyEnvProviderAndDataOverrides applies ONR_PROVIDERS_*, ONR_KEYS_*, ONR_MODELS_*, and related env vars. cfg must be non-nil.
 func applyEnvProviderAndDataOverrides(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("ONR_PROVIDERS_DIR")); v != "" {
 		cfg.Providers.Dir = v
@@ -567,6 +593,7 @@ func applyEnvProviderAndDataOverrides(cfg *Config) {
 	cfg.UsageEstimation.Enabled = envBool("ONR_USAGE_ESTIMATION_ENABLED", cfg.UsageEstimation.Enabled)
 }
 
+// applyEnvTrafficDumpOverrides applies ONR_TRAFFIC_DUMP_* environment variable overrides to cfg. cfg must be non-nil.
 func applyEnvTrafficDumpOverrides(cfg *Config) {
 	cfg.TrafficDump.Enabled = envBool("ONR_TRAFFIC_DUMP_ENABLED", cfg.TrafficDump.Enabled)
 	if v := strings.TrimSpace(os.Getenv("ONR_TRAFFIC_DUMP_DIR")); v != "" {
@@ -584,6 +611,7 @@ func applyEnvTrafficDumpOverrides(cfg *Config) {
 	}
 }
 
+// applyEnvLoggingOverrides applies ONR_LOG_* and ONR_ACCESS_LOG_* environment variable overrides. cfg must be non-nil.
 func applyEnvLoggingOverrides(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("ONR_LOG_LEVEL")); v != "" {
 		cfg.Logging.Level = v
@@ -613,6 +641,8 @@ func applyEnvLoggingOverrides(cfg *Config) {
 	cfg.Logging.AccessLogRotate.Compress = envBool("ONR_ACCESS_LOG_ROTATE_COMPRESS", cfg.Logging.AccessLogRotate.Compress)
 }
 
+// envInt reads environment variable name, TrimSpaces it, and parses it as an int.
+// Returns (0, false) when the variable is unset or not a valid integer.
 func envInt(name string) (int, bool) {
 	v := strings.TrimSpace(os.Getenv(name))
 	if v == "" {
@@ -625,6 +655,8 @@ func envInt(name string) (int, bool) {
 	return n, true
 }
 
+// validate checks cfg for semantic errors after defaults and env overrides have been applied.
+// cfg must be non-nil.
 func validate(cfg *Config) error {
 	if normalized, err := normalizeLogLevel(cfg.Logging.Level); err != nil {
 		return err
@@ -661,6 +693,7 @@ func validate(cfg *Config) error {
 	return nil
 }
 
+// validateRedis validates the Redis config section. cfg must be non-nil.
 func validateRedis(cfg *RedisConfig) error {
 	if !cfg.Enabled {
 		return nil
@@ -692,6 +725,8 @@ func validateRedis(cfg *RedisConfig) error {
 	return nil
 }
 
+// validateRuntime validates the traffic-dump, OAuth, and logging-rotation sections of cfg.
+// cfg must be non-nil.
 func validateRuntime(cfg *Config) error {
 	if cfg.TrafficDump.MaxBytes < 0 {
 		return errors.New("traffic_dump.max_bytes must be non-negative")
@@ -724,6 +759,7 @@ func validateRuntime(cfg *Config) error {
 	return nil
 }
 
+// validateMeterry validates the Meterry config section. cfg must be non-nil.
 func validateMeterry(cfg *MeterryConfig) error {
 	if cfg.Enabled {
 		if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.ProjectID) == "" || strings.TrimSpace(cfg.APIKey) == "" || strings.TrimSpace(cfg.ExtractorRuleSet) == "" {
@@ -769,26 +805,33 @@ func validateMeterry(cfg *MeterryConfig) error {
 	return nil
 }
 
+// RequestTimeout converts RequestTimeoutMs to a time.Duration.
 func (c MeterryConfig) RequestTimeout() time.Duration {
 	return time.Duration(c.RequestTimeoutMs) * time.Millisecond
 }
 
+// RetryInterval converts RetryIntervalMs to a time.Duration.
 func (c MeterryConfig) RetryInterval() time.Duration {
 	return time.Duration(c.RetryIntervalMs) * time.Millisecond
 }
 
+// BalanceRequestTimeout converts BalanceEnforcement.RequestTimeoutMs to a time.Duration.
 func (c MeterryConfig) BalanceRequestTimeout() time.Duration {
 	return time.Duration(c.BalanceEnforcement.RequestTimeoutMs) * time.Millisecond
 }
 
+// BalanceCacheTTL converts BalanceEnforcement.CacheTTLMS to a time.Duration.
 func (c MeterryConfig) BalanceCacheTTL() time.Duration {
 	return time.Duration(c.BalanceEnforcement.CacheTTLMS) * time.Millisecond
 }
 
+// BalanceNegativeCacheTTL converts BalanceEnforcement.NegativeCacheTTLMS to a time.Duration.
 func (c MeterryConfig) BalanceNegativeCacheTTL() time.Duration {
 	return time.Duration(c.BalanceEnforcement.NegativeCacheTTLMS) * time.Millisecond
 }
 
+// normalizeLogLevel returns the canonical lowercase log level name or an error.
+// level is TrimSpace'd and lowercased; empty string maps to "info".
 func normalizeLogLevel(level string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "", "info":
@@ -804,6 +847,8 @@ func normalizeLogLevel(level string) (string, error) {
 	}
 }
 
+// envBool reads environment variable name and parses it as a boolean (1/true/yes/y/on = true; 0/false/no/n/off = false).
+// Returns def when the variable is unset or has an unrecognized value.
 func envBool(name string, def bool) bool {
 	v := strings.TrimSpace(os.Getenv(name))
 	if v == "" {
@@ -819,6 +864,8 @@ func envBool(name string, def bool) bool {
 	}
 }
 
+// normalizeTrafficDumpSections validates and deduplicates traffic-dump section names.
+// sections are TrimSpace'd and lowercased; unknown names return an error. May return nil for empty input.
 func normalizeTrafficDumpSections(sections []string) ([]string, error) {
 	if len(sections) == 0 {
 		return nil, nil
@@ -845,6 +892,8 @@ func normalizeTrafficDumpSections(sections []string) ([]string, error) {
 	return normalized, nil
 }
 
+// splitCommaTrim splits v on commas, TrimSpaces each part, and drops empty parts.
+// v is used verbatim (not pre-trimmed).
 func splitCommaTrim(v string) []string {
 	parts := strings.Split(v, ",")
 	out := make([]string, 0, len(parts))
@@ -889,6 +938,8 @@ func applyProviderProxyEnvOverrides(cfg *Config) {
 	}
 }
 
+// normalizeProviderStringMap returns a new map with keys lowercased/TrimSpace'd and empty-value entries removed.
+// in may be nil (returns empty map).
 func normalizeProviderStringMap(in map[string]string) map[string]string {
 	if in == nil {
 		return map[string]string{}

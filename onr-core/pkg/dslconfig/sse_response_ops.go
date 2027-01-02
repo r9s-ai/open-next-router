@@ -127,6 +127,7 @@ func (b *sseEventBuf) isEmpty() bool {
 // content lines relay charges content+2; this path charges content+1 after
 // stripping \r. Near the per-event limit the two paths may treat the same
 // event differently; see TestTransformSSEEventDataJSON_CRLFByteBudget.
+// b must not be nil.
 func (b *sseEventBuf) addLine(line []byte) error {
 	if len(line) == 0 {
 		return nil
@@ -173,6 +174,8 @@ func (b *sseEventBuf) eventName() string {
 //     buffer until the next GC cycle, amplifying peak RSS under concurrency.
 //   - Chunked writes (flush buf to w mid-event): still multiple w.Write calls,
 //     so still multiple Flush calls per event — the problem we are solving.
+//
+// b must not be nil.
 func (b *sseEventBuf) writeRaw(w io.Writer) error {
 	var buf bytes.Buffer
 	for _, l := range b.rawLines {
@@ -190,6 +193,7 @@ func (b *sseEventBuf) writeRaw(w io.Writer) error {
 // The bytes.Buffer is the secondary copy described in sseEventBuf and is freed
 // immediately after Write returns. See writeRaw for the rationale on why
 // pooling and chunked writes are not viable here.
+// b must not be nil.
 func (b *sseEventBuf) writeNormalizedJSON(w io.Writer, jsonBytes []byte) error {
 	var buf bytes.Buffer
 	for _, l := range b.metaLines {
@@ -301,6 +305,7 @@ func NewSSEEventDataJSONWriter(dst io.Writer, meta *dslmeta.Meta, rules []SSEJSO
 // caller can determine which bytes have already been processed.
 // Once an error is returned the writer is permanently terminated; all subsequent
 // Write and Finish calls return the same error.
+// w must not be nil.
 func (w *SSEEventDataJSONWriter) Write(p []byte) (int, error) {
 	if w.writeErr != nil {
 		return 0, w.writeErr

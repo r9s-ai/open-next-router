@@ -34,6 +34,7 @@ type ProviderModels struct {
 }
 
 // Select requires a valid ProviderModels receiver.
+// p must not be nil.
 func (p *ProviderModels) Select(_ *dslmeta.Meta) (*ModelsQueryConfig, bool) {
 	cfg := inferImplicitCustomModelsQueryConfig(p.Defaults)
 	if cfg.Mode == "" {
@@ -43,6 +44,7 @@ func (p *ProviderModels) Select(_ *dslmeta.Meta) (*ModelsQueryConfig, bool) {
 }
 
 // ReferencesVariable reports whether the selected models query config contains a DSL variable.
+// p must not be nil.
 func (p *ProviderModels) ReferencesVariable(meta *dslmeta.Meta, variable string) bool {
 	cfg, ok := p.Select(meta)
 	if !ok {

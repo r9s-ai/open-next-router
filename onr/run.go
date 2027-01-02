@@ -17,6 +17,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Main is the entry point for the onr server binary. It parses args, handles
+// the -V (version), -s (signal), and -t (test config) flags, and starts the server.
+// Returns 0 on success, 1 on runtime error, 2 on argument error.
 func Main(args []string) int {
 	var cfgPath string
 	var signalCmd string
@@ -72,6 +75,8 @@ func Main(args []string) int {
 	return 0
 }
 
+// runConfigTest loads and validates the config, providers DSL, keys, and models at cfgPath.
+// Prints "ok: <component>" lines for each passing check. cfgPath must be non-empty.
 func runConfigTest(cfgPath string) error {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -101,6 +106,8 @@ func runConfigTest(cfgPath string) error {
 	return nil
 }
 
+// sendReloadSignal reads the PID file path from cfgPath, reads the PID, and sends SIGHUP
+// to reload the running server. cfgPath may be empty (falls back to /var/run/onr.pid default).
 func sendReloadSignal(cfgPath string) error {
 	pidFile, err := pidFileFromConfig(cfgPath)
 	if err != nil {
@@ -126,6 +133,9 @@ func sendReloadSignal(cfgPath string) error {
 	return nil
 }
 
+// pidFileFromConfig returns the pid_file path from the server section of cfgPath.
+// Falls back to /var/run/onr.pid when cfgPath is empty or the config does not set pid_file.
+// cfgPath is TrimSpace'd internally.
 func pidFileFromConfig(cfgPath string) (string, error) {
 	// Default must match pkg/config defaults.
 	const def = "/var/run/onr.pid"

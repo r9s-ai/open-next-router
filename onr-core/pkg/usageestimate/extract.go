@@ -53,6 +53,8 @@ func parseRequestBody(body []byte, root map[string]any, limit int) parsedRequest
 // 	}
 // }
 
+// ExtractStructToEstimateContext dispatches to request or response extraction based on ectx.Direction.
+// ectx must be non-nil; bodyMap may be nil or empty (no fields extracted).
 func ExtractStructToEstimateContext(ectx *EstimateContext, bodyMap map[string]any) {
 	if ectx.Direction == EstimateInput {
 		extractRequestToEstimateContext(ectx, bodyMap)
@@ -62,6 +64,8 @@ func ExtractStructToEstimateContext(ectx *EstimateContext, bodyMap map[string]an
 
 }
 
+// extractRequestToEstimateContext populates ectx from a request bodyMap based on ectx.API.
+// ectx must be non-nil; bodyMap may be nil or empty.
 func extractRequestToEstimateContext(ectx *EstimateContext, bodyMap map[string]any) {
 
 	switch normalizeAPI(ectx.API) {
@@ -78,6 +82,8 @@ func extractRequestToEstimateContext(ectx *EstimateContext, bodyMap map[string]a
 	}
 }
 
+// addToolDefinitionOverheads adds tool-section and per-tool overhead counters for non-web-search tools.
+// ectx must be non-nil; tools may be nil or empty (no-op).
 func addToolDefinitionOverheads(ectx *EstimateContext, tools []EstimateTool) {
 	count := countNonWebSearchTools(tools)
 	if count == 0 {
@@ -87,6 +93,8 @@ func addToolDefinitionOverheads(ectx *EstimateContext, tools []EstimateTool) {
 	ectx.AddOverHead(ItemToolDefinition, count)
 }
 
+// countNonWebSearchTools returns the number of tools that are not web-search tools.
+// tools may be nil or empty (returns 0).
 func countNonWebSearchTools(tools []EstimateTool) int {
 	count := 0
 	for _, tool := range tools {
@@ -98,10 +106,13 @@ func countNonWebSearchTools(tools []EstimateTool) int {
 	return count
 }
 
+// isWebSearchTool reports whether the tool is a web-search type by checking Type and Name.
 func isWebSearchTool(tool EstimateTool) bool {
 	return isWebSearchToolName(tool.Type) || isWebSearchToolName(tool.Name)
 }
 
+// isWebSearchToolName reports whether name identifies a web-search tool.
+// name is lowercased, trimmed, and hyphen-normalized internally.
 func isWebSearchToolName(name string) bool {
 	normalized := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(name), "-", "_"))
 	return normalized == "googlesearch" ||
@@ -111,6 +122,8 @@ func isWebSearchToolName(name string) bool {
 		strings.HasPrefix(normalized, "web_search_")
 }
 
+// extractResponsesToEstimateContext populates ectx from a response bodyMap based on ectx.API.
+// ectx must be non-nil; bodyMap may be nil or empty.
 func extractResponsesToEstimateContext(ectx *EstimateContext, bodyMap map[string]any) {
 	switch normalizeAPI(ectx.API) {
 	case apiChatCompletions:

@@ -36,6 +36,7 @@ func NewFakeDoer(t testing.TB, responses ...Response) *FakeDoer {
 }
 
 // Do records the request and returns the next queued response.
+// req must be non-nil. The method panics via t.Fatalf when no queued responses remain.
 func (f *FakeDoer) Do(req *http.Request) (*http.Response, error) {
 	f.requests = append(f.requests, req)
 	if len(f.responses) == 0 {
@@ -51,12 +52,13 @@ func (f *FakeDoer) Do(req *http.Request) (*http.Response, error) {
 }
 
 // Requests returns the HTTP requests captured so far.
+// f must not be nil.
 func (f *FakeDoer) Requests() []*http.Request {
 	return append([]*http.Request(nil), f.requests...)
 }
 
 // NewStringResponse builds a fake response with the provided status code and
-// body string.
+// body string. status should be a valid HTTP status code (e.g. 200); body may be empty.
 func NewStringResponse(status int, body string) Response {
 	return Response{
 		StatusCode: status,

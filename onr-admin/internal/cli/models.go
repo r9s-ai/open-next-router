@@ -79,6 +79,8 @@ func newModelsGetCmd() *cobra.Command {
 	return cmd
 }
 
+// runModelsGetWithOptions executes the models get command using the parsed options.
+// All string fields in opts are TrimSpace'd internally; raw values are accepted.
 func runModelsGetWithOptions(opts modelsGetOptions) error {
 	if err := validateModelsGetFlags(opts); err != nil {
 		return err
@@ -198,6 +200,8 @@ func runModelsGetWithOptions(opts modelsGetOptions) error {
 	return nil
 }
 
+// providerKeyConfig holds resolved authentication credentials for a provider.
+// All string fields are already TrimSpace'd by the time they are set.
 type providerKeyConfig struct {
 	APIKey              string
 	BaseURL             string
@@ -210,6 +214,10 @@ type providerKeyConfig struct {
 	AWSRegion           string
 }
 
+// resolveProviderKeyConfig builds a providerKeyConfig for the given provider by merging
+// the explicit keyIn and baseURLIn overrides with values from ks.
+// ks may be nil (only explicit overrides are returned).
+// keyIn and baseURLIn are TrimSpace'd internally; raw values are accepted.
 func resolveProviderKeyConfig(ks *keystore.Store, provider, keyIn, baseURLIn string) (providerKeyConfig, error) {
 	out := providerKeyConfig{
 		APIKey:  strings.TrimSpace(keyIn),
@@ -247,6 +255,10 @@ func resolveProviderKeyConfig(ks *keystore.Store, provider, keyIn, baseURLIn str
 	return out, nil
 }
 
+// credentialProjectIDFromFile reads a Google service-account JSON credential file at path
+// and returns the project_id field. path is TrimSpace'd internally.
+// Returns ("", nil) when path is empty after trimming.
+// Returns an error when the file cannot be read or project_id is missing.
 func credentialProjectIDFromFile(path string) (string, error) {
 	p := strings.TrimSpace(path)
 	if p == "" {
@@ -307,6 +319,8 @@ func prepareOAuthForModels(client *oauthclient.Client, provider string, pf *dslc
 	return nil
 }
 
+// buildOAuthCacheKey constructs a stable cache key for an OAuth token.
+// provider is lowercased and TrimSpace'd; identity and apiKey are TrimSpace'd; apiKey is hashed.
 func buildOAuthCacheKey(provider, identity, apiKey string) string {
 	p := strings.ToLower(strings.TrimSpace(provider))
 	id := strings.TrimSpace(identity)
@@ -314,6 +328,8 @@ func buildOAuthCacheKey(provider, identity, apiKey string) string {
 	return p + "|" + id + "|" + hex.EncodeToString(hash[:])
 }
 
+// printModelIDs prints model IDs from result to stdout sorted alphabetically.
+// When withProviderPrefix is true each line is prefixed with "provider=<name>".
 func printModelIDs(result modelsquery.Result, withProviderPrefix bool) {
 	ids := append([]string(nil), result.IDs...)
 	sort.Strings(ids)
@@ -331,6 +347,7 @@ func printModelIDs(result modelsquery.Result, withProviderPrefix bool) {
 	}
 }
 
+// validateModelsGetFlags checks that exactly one of --provider, --providers, or --all is set.
 func validateModelsGetFlags(opts modelsGetOptions) error {
 	count := 0
 	if strings.TrimSpace(opts.provider) != "" {

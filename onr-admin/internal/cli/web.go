@@ -46,6 +46,8 @@ Environment variables:
 	return cmd
 }
 
+// runWebWithOptions starts the web server using the resolved options.
+// All string fields in opts are TrimSpace'd before being passed to adminweb.Run.
 func runWebWithOptions(opts webOptions) error {
 	return adminweb.Run(adminweb.Options{
 		ConfigPath:   strings.TrimSpace(opts.cfgPath),

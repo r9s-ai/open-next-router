@@ -2,6 +2,11 @@ package dslmetadata
 
 import "strings"
 
+// NormalizeProviderConfig returns a cleaned copy of cfg.
+// All string fields are TrimSpace'd and lowercased where appropriate;
+// pointer fields (Metadata, Auth, Upstream, Request, Models, Balance, UsageFacts)
+// are set to nil when they carry no meaningful data after normalization.
+// cfg is passed by value; the original is not modified.
 func NormalizeProviderConfig(cfg ProviderConfig) ProviderConfig {
 	out := ProviderConfig{
 		Routes: normalizeRoutes(cfg.Routes),
@@ -63,6 +68,8 @@ func NormalizeProviderConfig(cfg ProviderConfig) ProviderConfig {
 	return out
 }
 
+// normalizeRoutes returns a cleaned copy of in, dropping entries where API or
+// Path is empty after TrimSpace.
 func normalizeRoutes(in []ProviderRoute) []ProviderRoute {
 	if len(in) == 0 {
 		return nil
@@ -88,6 +95,8 @@ func normalizeRoutes(in []ProviderRoute) []ProviderRoute {
 	return out
 }
 
+// normalizeProviderRequest returns a cleaned copy of in.
+// Match entries with no meaningful transform rules are dropped.
 func normalizeProviderRequest(in ProviderRequest) ProviderRequest {
 	out := ProviderRequest{
 		Defaults: normalizeRequestTransform(in.Defaults),
@@ -112,6 +121,8 @@ func normalizeProviderRequest(in ProviderRequest) ProviderRequest {
 	return out
 }
 
+// normalizeRequestTransform returns a cleaned copy of in with all string fields
+// TrimSpace'd and empty-after-trim slices/maps replaced with nil.
 func normalizeRequestTransform(in RequestTransform) RequestTransform {
 	return RequestTransform{
 		ModelMap: ModelMap{
@@ -126,6 +137,8 @@ func normalizeRequestTransform(in RequestTransform) RequestTransform {
 	}
 }
 
+// normalizeInlineFiles returns a copy of in with Field TrimSpace'd per entry.
+// Returns nil when in is empty.
 func normalizeInlineFiles(in []ReqInlineFileRule) []ReqInlineFileRule {
 	if len(in) == 0 {
 		return nil
@@ -139,6 +152,8 @@ func normalizeInlineFiles(in []ReqInlineFileRule) []ReqInlineFileRule {
 	return out
 }
 
+// normalizeValidationRules returns a cleaned copy of in, dropping entries where
+// Op or Source is empty after TrimSpace.
 func normalizeValidationRules(in []RequestValidationRule) []RequestValidationRule {
 	if len(in) == 0 {
 		return nil
@@ -160,6 +175,8 @@ func normalizeValidationRules(in []RequestValidationRule) []RequestValidationRul
 	return out
 }
 
+// normalizeJSONOps returns a cleaned copy of in, dropping entries where Op is
+// empty after TrimSpace.  All string fields are TrimSpace'd.
 func normalizeJSONOps(in []JSONOp) []JSONOp {
 	if len(in) == 0 {
 		return nil
@@ -187,6 +204,10 @@ func normalizeJSONOps(in []JSONOp) []JSONOp {
 	return out
 }
 
+// normalizeModels returns a cleaned copy of in with string fields TrimSpace'd
+// and lowercase-normalized.  Mode defaults to "openai"/"gemini"-specific defaults
+// or "custom" when any rule is present but Mode is empty.
+// Method defaults to "GET" when empty after trimming.
 func normalizeModels(in ProviderModels) ProviderModels {
 	out := in
 	out.Mode = strings.ToLower(strings.TrimSpace(out.Mode))
@@ -224,6 +245,9 @@ func normalizeModels(in ProviderModels) ProviderModels {
 	return out
 }
 
+// normalizeBalance returns a cleaned copy of in with string fields TrimSpace'd.
+// Mode defaults to "custom" when any rule is present but Mode is empty.
+// Method defaults to "GET" when empty after trimming.
 func normalizeBalance(in ProviderBalance) ProviderBalance {
 	out := in
 	out.Mode = strings.ToLower(strings.TrimSpace(out.Mode))
@@ -246,6 +270,8 @@ func normalizeBalance(in ProviderBalance) ProviderBalance {
 	return out
 }
 
+// normalizeHeaderOps returns a cleaned copy of in, dropping entries where Op is
+// empty after TrimSpace.  All string fields are TrimSpace'd.
 func normalizeHeaderOps(in []HeaderOp) []HeaderOp {
 	if len(in) == 0 {
 		return nil
@@ -267,6 +293,7 @@ func normalizeHeaderOps(in []HeaderOp) []HeaderOp {
 	return out
 }
 
+// normalizeUsageFacts returns a cleaned copy of in.
 func normalizeUsageFacts(in ProviderUsageFacts) ProviderUsageFacts {
 	return ProviderUsageFacts{
 		Defaults: normalizeUsageFactList(in.Defaults),
@@ -274,6 +301,8 @@ func normalizeUsageFacts(in ProviderUsageFacts) ProviderUsageFacts {
 	}
 }
 
+// normalizeUsageFactMatches returns a cleaned copy of in, dropping entries with
+// no facts after normalization.
 func normalizeUsageFactMatches(in []UsageFactMatch) []UsageFactMatch {
 	if len(in) == 0 {
 		return nil
@@ -299,6 +328,8 @@ func normalizeUsageFactMatches(in []UsageFactMatch) []UsageFactMatch {
 	return out
 }
 
+// normalizeUsageFactList returns a cleaned copy of in, dropping entries where
+// Dimension or Unit is empty after TrimSpace+lowercase.
 func normalizeUsageFactList(in []UsageFact) []UsageFact {
 	if len(in) == 0 {
 		return nil
@@ -328,6 +359,9 @@ func normalizeUsageFactList(in []UsageFact) []UsageFact {
 	return out
 }
 
+// normalizeStringMap returns a copy of in with keys and values TrimSpace'd,
+// dropping entries where either key or value is empty after trimming.
+// Returns nil when in is empty or all entries are dropped.
 func normalizeStringMap(in map[string]string) map[string]string {
 	if len(in) == 0 {
 		return nil
@@ -347,6 +381,9 @@ func normalizeStringMap(in map[string]string) map[string]string {
 	return out
 }
 
+// normalizeAttributes returns a copy of in with keys and values TrimSpace'd and
+// lowercased, dropping entries where either is empty.
+// Returns nil when in is empty or all entries are dropped.
 func normalizeAttributes(in map[string]string) map[string]string {
 	if len(in) == 0 {
 		return nil
@@ -366,6 +403,8 @@ func normalizeAttributes(in map[string]string) map[string]string {
 	return out
 }
 
+// trimStringSlice returns a copy of in with each element TrimSpace'd,
+// dropping empty-after-trim values.  Returns nil when in is empty.
 func trimStringSlice(in []string) []string {
 	if len(in) == 0 {
 		return nil
@@ -379,6 +418,8 @@ func trimStringSlice(in []string) []string {
 	return out
 }
 
+// providerRequestHasRules reports whether cfg contains any non-trivial transform
+// rules in defaults or any match entry.
 func providerRequestHasRules(cfg ProviderRequest) bool {
 	if requestTransformHasRules(cfg.Defaults) {
 		return true
@@ -391,6 +432,7 @@ func providerRequestHasRules(cfg ProviderRequest) bool {
 	return false
 }
 
+// requestTransformHasRules reports whether t has any configured transform entries.
 func requestTransformHasRules(t RequestTransform) bool {
 	return len(t.ModelMap.Map) > 0 ||
 		strings.TrimSpace(t.ModelMap.DefaultExpr) != "" ||
@@ -401,6 +443,7 @@ func requestTransformHasRules(t RequestTransform) bool {
 		strings.TrimSpace(t.ReqMapMode) != ""
 }
 
+// hasAnyModelsRule reports whether cfg has any models-query rules set.
 func hasAnyModelsRule(cfg ProviderModels) bool {
 	return strings.TrimSpace(cfg.Path) != "" ||
 		len(cfg.IDPaths) > 0 ||
@@ -409,6 +452,7 @@ func hasAnyModelsRule(cfg ProviderModels) bool {
 		len(cfg.Headers) > 0
 }
 
+// hasAnyBalanceRule reports whether cfg has any balance-query rules set.
 func hasAnyBalanceRule(cfg ProviderBalance) bool {
 	return strings.TrimSpace(cfg.Path) != "" ||
 		strings.TrimSpace(cfg.BalancePath) != "" ||
