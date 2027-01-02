@@ -73,11 +73,13 @@ func transformOpenAIChatSSE(r io.Reader, mapper ssePayloadMapper, w io.Writer) e
 			if len(item) == 0 {
 				continue
 			}
-			buf := make([]byte, 0, len(sseDataLine)+len(item)+len(sseEventLineEnd))
-			buf = append(buf, sseDataLine...)
-			buf = append(buf, item...)
-			buf = append(buf, sseEventLineEnd...)
-			if _, err := w.Write(buf); err != nil {
+			if _, err := w.Write(sseDataLine); err != nil {
+				return err
+			}
+			if _, err := w.Write(item); err != nil {
+				return err
+			}
+			if _, err := w.Write(sseEventLineEnd); err != nil {
 				return err
 			}
 		}

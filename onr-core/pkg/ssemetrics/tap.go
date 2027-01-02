@@ -22,11 +22,11 @@ import (
 )
 
 var (
-	sseFieldSep   = []byte(":")     // SSE field/value separator
-	sseDataField  = []byte("data")  // SSE "data" field name
-	sseEventField = []byte("event") // SSE "event" field name
+	sseFieldSep   = []byte(":")      // SSE field/value separator
+	sseDataField  = []byte("data")   // SSE "data" field name
+	sseEventField = []byte("event")  // SSE "event" field name
 	tapDoneMarker = []byte("[DONE]") // terminal SSE sentinel
-	sseNewline    = []byte{'\n'}    // separator for multi-line data payloads
+	sseNewline    = []byte{'\n'}     // separator for multi-line data payloads
 )
 
 // EventDataHandler consumes one complete SSE event/data JSON payload together

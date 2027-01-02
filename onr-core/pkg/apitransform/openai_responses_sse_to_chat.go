@@ -569,10 +569,12 @@ func writeSSEDataJSON(w io.Writer, obj any) error {
 	if err != nil {
 		return err
 	}
-	buf := make([]byte, 0, len(sseDataLine)+len(b)+len(sseEventLineEnd))
-	buf = append(buf, sseDataLine...)
-	buf = append(buf, b...)
-	buf = append(buf, sseEventLineEnd...)
-	_, err = w.Write(buf)
+	if _, err = w.Write(sseDataLine); err != nil {
+		return err
+	}
+	if _, err = w.Write(b); err != nil {
+		return err
+	}
+	_, err = w.Write(sseEventLineEnd)
 	return err
 }
