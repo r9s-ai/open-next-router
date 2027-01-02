@@ -156,6 +156,63 @@ func TestTap_SkipsDonePayload(t *testing.T) {
 	}
 }
 
+// Regression: a whitespace-only line between two events must flush the first
+// event before starting the second. Before the fix, the whitespace line was
+// silently ignored, causing both payloads to be concatenated under the second
+// event name and the metrics parser to reject the combined payload.
+func TestTap_WhitespaceOnlyLineTreatedAsEventBoundary_Write(t *testing.T) {
+	t.Parallel()
+
+	handler := &recordingHandler{}
+	tap := NewTap(WithEventDataHandler(handler))
+
+	stream := "event: message_start\n" +
+		`data: {"type":"message_start"}` + "\n" +
+		"  \n" + // whitespace-only line — must flush message_start
+		"event: content_block_delta\n" +
+		`data: {"type":"content_block_delta"}` + "\n\n"
+
+	if _, err := tap.Write([]byte(stream)); err != nil {
+		t.Fatalf("tap.Write: %v", err)
+	}
+	tap.Finish()
+
+	if len(handler.payloads) != 2 {
+		t.Fatalf("payloads=%v want 2 separate events", handler.payloads)
+	}
+	if handler.events[0] != "message_start" {
+		t.Fatalf("event[0]=%q want message_start", handler.events[0])
+	}
+	if handler.events[1] != "content_block_delta" {
+		t.Fatalf("event[1]=%q want content_block_delta", handler.events[1])
+	}
+}
+
+func TestTap_WhitespaceOnlyLineTreatedAsEventBoundary_ProcessLine(t *testing.T) {
+	t.Parallel()
+
+	handler := &recordingHandler{}
+	tap := NewTap(WithEventDataHandler(handler))
+
+	tap.ProcessLine("event: message_start")
+	tap.ProcessLine(`data: {"type":"message_start"}`)
+	tap.ProcessLine("  ") // whitespace-only line — must flush message_start
+	tap.ProcessLine("event: content_block_delta")
+	tap.ProcessLine(`data: {"type":"content_block_delta"}`)
+	tap.ProcessLine("")
+	tap.Finish()
+
+	if len(handler.payloads) != 2 {
+		t.Fatalf("payloads=%v want 2 separate events", handler.payloads)
+	}
+	if handler.events[0] != "message_start" {
+		t.Fatalf("event[0]=%q want message_start", handler.events[0])
+	}
+	if handler.events[1] != "content_block_delta" {
+		t.Fatalf("event[1]=%q want content_block_delta", handler.events[1])
+	}
+}
+
 func TestTap_FinishForwardsToHandlers(t *testing.T) {
 	t.Parallel()
 

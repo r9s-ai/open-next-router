@@ -52,7 +52,8 @@ type EventDataHandlerChain struct {
 }
 
 // NewEventDataHandlerChain builds a chain of EventDataHandlers that are each called in order.
-// Handlers must not be nil; all current callers pass non-nil concrete values.
+// Each element of handlers must not be nil; a nil element will panic on the first dispatch.
+// next-router is the only consumer of this package and never passes nil handlers.
 func NewEventDataHandlerChain(handlers ...EventDataHandler) *EventDataHandlerChain {
 	chain := &EventDataHandlerChain{}
 	chain.handlers = append(chain.handlers, handlers...)
@@ -60,7 +61,7 @@ func NewEventDataHandlerChain(handlers ...EventDataHandler) *EventDataHandlerCha
 }
 
 // OnSSEEventDataJSON dispatches to each handler in order.
-// h must not be nil; handlers must not be nil (see NewEventDataHandlerChain).
+// h must not be nil; all handlers must not be nil (see NewEventDataHandlerChain).
 func (h *EventDataHandlerChain) OnSSEEventDataJSON(event string, payload []byte) error {
 	for _, handler := range h.handlers {
 		_ = handler.OnSSEEventDataJSON(event, payload)
@@ -83,7 +84,8 @@ type DataHandlerChain struct {
 }
 
 // NewDataHandlerChain builds a chain of DataHandlers that are each called in order.
-// Handlers must not be nil; all current callers pass non-nil concrete values.
+// Each element of handlers must not be nil; a nil element will panic on the first dispatch.
+// next-router is the only consumer of this package and never passes nil handlers.
 func NewDataHandlerChain(handlers ...DataHandler) *DataHandlerChain {
 	chain := &DataHandlerChain{}
 	chain.handlers = append(chain.handlers, handlers...)
@@ -91,7 +93,7 @@ func NewDataHandlerChain(handlers ...DataHandler) *DataHandlerChain {
 }
 
 // OnSSEDataJSON dispatches to each handler in order.
-// h must not be nil; handlers must not be nil (see NewDataHandlerChain).
+// h must not be nil; all handlers must not be nil (see NewDataHandlerChain).
 func (h *DataHandlerChain) OnSSEDataJSON(payload []byte) error {
 	for _, handler := range h.handlers {
 		_ = handler.OnSSEDataJSON(payload)
@@ -123,14 +125,14 @@ type Tap struct {
 }
 
 // Option customizes a Tap. Options are only valid when passed to NewTap, which
-// always calls them with a non-nil *Tap. Calling an Option directly with a nil
-// *Tap is not supported. Options must not be nil; WithDataHandler and
-// WithEventDataHandler always return non-nil closures and satisfy this contract.
+// always calls them with a non-nil *Tap. A nil Option func must not be passed
+// to NewTap; it will panic. WithDataHandler and WithEventDataHandler always
+// return non-nil closures. next-router is the only consumer and never passes nil.
 type Option func(*Tap)
 
 // WithDataHandler registers a payload-only handler. The handler receives the
 // joined data payload after SSE framing is parsed, but it does not receive the
-// event name.
+// event name. dataHandler must not be nil.
 // t is guaranteed non-nil: NewTap always passes a freshly allocated *Tap.
 func WithDataHandler(dataHandler DataHandler) Option {
 	return func(t *Tap) {
@@ -141,6 +143,7 @@ func WithDataHandler(dataHandler DataHandler) Option {
 // WithEventDataHandler registers a handler that receives both the current SSE
 // event name and the joined data payload. Prefer this for metrics extraction,
 // finish-reason extraction, and stream format checks that may use event filters.
+// eventdataHandler must not be nil.
 // t is guaranteed non-nil: NewTap always passes a freshly allocated *Tap.
 func WithEventDataHandler(eventdataHandler EventDataHandler) Option {
 	return func(t *Tap) {
@@ -202,7 +205,11 @@ func (t *Tap) Finish() {
 func (t *Tap) processLineBytes(line []byte) {
 	// Blank line: event boundary. Callers have already stripped the trailing \r,
 	// so a blank line always arrives as an empty slice.
-	if len(line) == 0 {
+	// Blank line (including whitespace-only lines) marks an event boundary.
+	// The base used TrimSpace here; preserving that so a line of spaces between
+	// two events still flushes the first event rather than silently concatenating
+	// both payloads under the second event name.
+	if len(bytes.TrimSpace(line)) == 0 {
 		t.flush()
 		return
 	}

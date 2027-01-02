@@ -24,26 +24,27 @@ func buildBenchStream(n int) []byte {
 	return []byte(buf.String())
 }
 
-// --- pre-optimization helpers (inline []byte literals on every call) ---
+// --- base algorithm helpers ---
+//
+// These replicate the exact base (main-branch) implementation:
+//   - Write: byte-by-byte range loop (not bytes.IndexByte)
+//   - processLineBytes: bytes.HasPrefix + bytes.TrimPrefix switch (not bytes.Cut)
+//   - flush: inline []byte literals (not package-level vars)
+//   - NewTap: returned nil when no handlers; construct tap directly in benchmarks
 
-func processLineBytesOld(t *Tap, line []byte) {
-	if len(line) == 0 {
-		flushOld(t)
-		return
-	}
-	field, value, ok := bytes.Cut(line, []byte(":"))
-	if !ok {
-		return
-	}
-	value = bytes.TrimSpace(value)
-	if bytes.Equal(field, []byte("data")) {
-		t.curData = append(t.curData, append([]byte(nil), value...))
-	} else if bytes.Equal(field, []byte("event")) {
-		t.curEvent = string(value)
+func processLineBytesBase(t *Tap, line []byte) {
+	switch {
+	case len(bytes.TrimSpace(line)) == 0:
+		flushBase(t)
+	case bytes.HasPrefix(line, []byte("event:")):
+		t.curEvent = string(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("event:"))))
+	case bytes.HasPrefix(line, []byte("data:")):
+		payload := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+		t.curData = append(t.curData, append([]byte(nil), payload...))
 	}
 }
 
-func flushOld(t *Tap) {
+func flushBase(t *Tap) {
 	if len(t.curData) == 0 {
 		t.curEvent = ""
 		return
@@ -63,32 +64,29 @@ func flushOld(t *Tap) {
 	t.curEvent = ""
 }
 
-// writeOld replicates Tap.Write + Finish using the old inline-alloc helpers.
-func writeOld(tap *Tap, stream []byte) {
-	p := stream
-	for len(p) > 0 {
-		idx := bytes.IndexByte(p, '\n')
-		if idx < 0 {
-			tap.lineBuf = append(tap.lineBuf, p...)
-			break
+// writeBase replicates the base Write + Finish: byte-by-byte loop, HasPrefix
+// field parsing, inline []byte literals.
+func writeBase(tap *Tap, stream []byte) {
+	for _, b := range stream {
+		if b == '\n' {
+			processLineBytesBase(tap, bytes.TrimRight(tap.lineBuf, "\r"))
+			tap.lineBuf = tap.lineBuf[:0]
+			continue
 		}
-		tap.lineBuf = append(tap.lineBuf, p[:idx]...)
-		processLineBytesOld(tap, bytes.TrimRight(tap.lineBuf, "\r"))
-		tap.lineBuf = tap.lineBuf[:0]
-		p = p[idx+1:]
+		tap.lineBuf = append(tap.lineBuf, b)
 	}
 	if len(tap.lineBuf) > 0 {
-		processLineBytesOld(tap, bytes.TrimRight(tap.lineBuf, "\r"))
+		processLineBytesBase(tap, bytes.TrimRight(tap.lineBuf, "\r"))
 		tap.lineBuf = tap.lineBuf[:0]
 	}
-	flushOld(tap)
+	flushBase(tap)
 }
 
 // --- micro-benchmarks: per-line processLineBytes ---
 
-// BenchmarkProcessLine_PackageVars benchmarks processLineBytes with package-level
-// []byte vars (current implementation — no per-call allocations for field tokens).
-func BenchmarkProcessLine_PackageVars(b *testing.B) {
+// BenchmarkProcessLine_PR benchmarks the PR processLineBytes: bytes.Cut +
+// package-level []byte vars for field tokens.
+func BenchmarkProcessLine_PR(b *testing.B) {
 	tap := &Tap{eventDataHandler: &noopEventHandler{}}
 	line := []byte(`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`)
 	b.ReportAllocs()
@@ -99,25 +97,24 @@ func BenchmarkProcessLine_PackageVars(b *testing.B) {
 	}
 }
 
-// BenchmarkProcessLine_InlineAllocs benchmarks processLineBytes with inline
-// []byte literals (pre-optimization — allocates separator and field tokens on
-// every call).
-func BenchmarkProcessLine_InlineAllocs(b *testing.B) {
+// BenchmarkProcessLine_Base benchmarks the base processLineBytes: bytes.HasPrefix
+// + bytes.TrimPrefix switch with inline []byte literals.
+func BenchmarkProcessLine_Base(b *testing.B) {
 	tap := &Tap{eventDataHandler: &noopEventHandler{}}
 	line := []byte(`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		processLineBytesOld(tap, line)
+		processLineBytesBase(tap, line)
 		tap.curData = tap.curData[:0]
 	}
 }
 
 // --- stream-level benchmarks: full Write + Finish on 50 events ---
 
-// BenchmarkTapWrite_PackageVars benchmarks the current implementation across a
-// realistic 50-event SSE stream.
-func BenchmarkTapWrite_PackageVars(b *testing.B) {
+// BenchmarkTapWrite_PR benchmarks the PR Write path: bytes.IndexByte line
+// scanning + bytes.Cut field parsing + package-level []byte vars.
+func BenchmarkTapWrite_PR(b *testing.B) {
 	stream := buildBenchStream(50)
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -128,14 +125,16 @@ func BenchmarkTapWrite_PackageVars(b *testing.B) {
 	}
 }
 
-// BenchmarkTapWrite_InlineAllocs benchmarks the pre-optimization path on the
-// same 50-event stream.
-func BenchmarkTapWrite_InlineAllocs(b *testing.B) {
+// BenchmarkTapWrite_Base benchmarks the base Write path: byte-by-byte loop +
+// HasPrefix field parsing + inline []byte literals. The base NewTap returned nil
+// when no handlers were registered; the tap is constructed directly here to
+// match the allocation profile of the base non-nil tap path.
+func BenchmarkTapWrite_Base(b *testing.B) {
 	stream := buildBenchStream(50)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		tap := &Tap{eventDataHandler: &noopEventHandler{}}
-		writeOld(tap, stream)
+		writeBase(tap, stream)
 	}
 }
