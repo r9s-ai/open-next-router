@@ -299,6 +299,34 @@ func TestTransformClaudeMessagesSSEToOpenAIChatCompletionsSSE_EmptyTextDeltaSkip
 	}
 }
 
+func TestTransformClaudeMessagesSSEToOpenAIChatCompletionsSSE_NoUsageEvent(t *testing.T) {
+	// Stream completes without any message_delta carrying usage; emitUsageChunk must not emit
+	// a usage-only chunk (s.usage remains nil when no upstream event carries the usage field).
+	in := strings.Join([]string{
+		"event: message_start",
+		`data: {"type":"message_start","message":{"id":"msg_nousage","model":"claude-sonnet-4-6"}}`,
+		"",
+		"event: content_block_delta",
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`,
+		"",
+		"event: message_stop",
+		`data: {"type":"message_stop"}`,
+		"",
+	}, "\n")
+
+	var out bytes.Buffer
+	if err := TransformClaudeMessagesSSEToOpenAIChatCompletionsSSE(bytes.NewBufferString(in), &out); err != nil {
+		t.Fatalf("transform error: %v", err)
+	}
+	s := out.String()
+	if strings.Contains(s, `"usage"`) {
+		t.Fatalf("no usage event in stream; usage chunk must not be emitted: %s", s)
+	}
+	if !containsAll(s, `"content":"hi"`, "data: [DONE]") {
+		t.Fatalf("unexpected output: %s", s)
+	}
+}
+
 func TestTransformClaudeMessagesSSEToOpenAIChatCompletionsSSE_UnknownTypeIgnored(t *testing.T) {
 	in := strings.Join([]string{
 		"event: message_start",

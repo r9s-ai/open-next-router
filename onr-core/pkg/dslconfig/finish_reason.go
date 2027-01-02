@@ -183,9 +183,6 @@ func extractFinishReasonFromSSE(meta *dslmeta.Meta, cfg *FinishReasonExtractConf
 		cfg:  cfg,
 	}
 	tap := ssemetrics.NewTap(ssemetrics.WithEventDataHandler(handler))
-	if tap == nil {
-		return "", false
-	}
 	_, _ = tap.Write(respBody)
 	tap.Finish()
 	if !handler.seenEvent {

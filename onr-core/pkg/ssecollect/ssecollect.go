@@ -296,7 +296,9 @@ func collectAnthropicMessages(events []Event) (map[string]any, error) {
 }
 
 func applyAnthropicDelta(b *anthropicBlock, delta map[string]any) {
-	if delta == nil {
+	// delta is nil when the upstream omits or sends a non-object "delta" field;
+	// len==0 also handles an empty {}, both are no-ops. len(nil map) == 0 in Go.
+	if len(delta) == 0 {
 		return
 	}
 	switch jsonutil.CoerceScalarString(delta["type"]) {
@@ -317,8 +319,11 @@ func applyAnthropicDelta(b *anthropicBlock, delta map[string]any) {
 	}
 }
 
+// finalizeAnthropicBlock materializes accumulated input_json_delta parts into b.block["input"].
+// b must not be nil; both callers guarantee this — one nil-checks before calling, the other
+// iterates over map keys that were explicitly stored as non-nil values.
 func finalizeAnthropicBlock(b *anthropicBlock) {
-	if b == nil || b.jsonParts.Len() == 0 {
+	if b.jsonParts.Len() == 0 {
 		return
 	}
 	raw := b.jsonParts.String()

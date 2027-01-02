@@ -241,6 +241,8 @@ func geminiPartsToContentAndToolCalls(parts []apitypes.Part, nextToolCallIdx *in
 	return b.String(), toolCalls
 }
 
+// geminiUsageToChatChunkUsage maps Gemini UsageMetadata to an OpenAI usage object.
+// usage is nil for all intermediate SSE chunks; Gemini only emits usageMetadata on the final chunk.
 func geminiUsageToChatChunkUsage(usage *apitypes.UsageMetadata) apitypes.JSONObject {
 	if usage == nil {
 		return nil

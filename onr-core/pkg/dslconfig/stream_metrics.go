@@ -151,9 +151,6 @@ func (a *StreamMetricsAggregator) OnSSEEventDataJSON(event string, payload []byt
 // a must not be nil.
 func (a *StreamMetricsAggregator) OnSSETail(sse []byte) {
 	tap := ssemetrics.NewTap(ssemetrics.WithEventDataHandler(a))
-	if tap == nil {
-		return
-	}
 	_, _ = tap.Write(sse)
 	tap.Finish()
 }

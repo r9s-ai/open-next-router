@@ -190,7 +190,7 @@ func TestSSEEventHandlerChain_ForwardsToAllHandlers(t *testing.T) {
 
 	first := &recordingHandler{}
 	second := &recordingHandler{}
-	chain := NewEventDataHandlerChain(nil, first, erroringHandler{err: errors.New("ignored")}, second)
+	chain := NewEventDataHandlerChain(first, erroringHandler{err: errors.New("ignored")}, second)
 
 	if err := chain.OnSSEEventDataJSON("response.completed", []byte(`{"ok":true}`)); err != nil {
 		t.Fatalf("OnSSEEventDataJSON err=%v, want nil", err)
@@ -215,8 +215,8 @@ func TestSSEHandlerChains_ForwardFinish(t *testing.T) {
 	eventHandler := &recordingFinishEventHandler{}
 	dataHandler := &recordingFinishDataHandler{}
 
-	NewEventDataHandlerChain(nil, eventHandler).Finish()
-	NewDataHandlerChain(nil, dataHandler).Finish()
+	NewEventDataHandlerChain(eventHandler).Finish()
+	NewDataHandlerChain(dataHandler).Finish()
 
 	if eventHandler.finished != 1 {
 		t.Fatalf("event handler finished=%d want=1", eventHandler.finished)

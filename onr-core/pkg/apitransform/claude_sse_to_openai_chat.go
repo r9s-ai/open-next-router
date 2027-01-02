@@ -256,6 +256,8 @@ func (s *claudeSSEToChatState) emitDone() error {
 	return nil
 }
 
+// mergeUsage accumulates token counts from each event that carries a usage field.
+// raw is nil when the upstream Anthropic event omits the usage field (json:"usage,omitempty").
 func (s *claudeSSEToChatState) mergeUsage(raw *apitypes.ClaudeUsage) {
 	if raw == nil {
 		return
@@ -315,6 +317,9 @@ func claudeUsageIterationsToOpenAI(iterations []apitypes.ClaudeUsageByModel) []*
 	return out
 }
 
+// emitUsageChunk emits a final usage-only SSE chunk before [DONE].
+// s.usage is nil when no upstream Anthropic event carried a usage field
+// (json:"usage,omitempty"), e.g. the stream was interrupted before message_delta.
 func (s *claudeSSEToChatState) emitUsageChunk() error {
 	if s.usage == nil {
 		return nil
